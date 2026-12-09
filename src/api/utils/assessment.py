@@ -133,11 +133,11 @@ def notify_assessment_checkout(original_assessment, updated_assessment, user):
 
     # assume business logic that checkout must be same as user who performs change
     user_name = user.get_full_name()
-    subject = f"assessment {updated_assessment.name} checked out by {user_name}"
+    subject = f"Assessment {updated_assessment.name} checked out by {user_name}"
     message = f"Assessment {updated_assessment.name} was checked out by {user_name}. \n" \
               f"Edits may not be made by any other collaborator while the assessment is checked out."
     if original_assessment.checkout is not None and updated_assessment.checkout is None:
-        subject = f"assessment {updated_assessment.name} checked in by {user_name}"
+        subject = f"Assessment {updated_assessment.name} checked in by {user_name}"
         message = f"Assessment {updated_assessment.name} was checked in by {user_name}. \n" \
                   f"Edits may now be made by other collaborators."
 

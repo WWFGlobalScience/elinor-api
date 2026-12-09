@@ -1,13 +1,23 @@
+import html
 import io
+import re
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.core import mail
 from django.test.utils import override_settings
+from django.utils.html import strip_tags
 from api.models import Assessment, Collaborator, ManagementArea, Organization
 
 
 User = get_user_model()
+
+
+def body_text(body):
+    """Emails are HTML-only; log just their text."""
+    text = html.unescape(strip_tags(body))
+    lines = [line.strip() for line in text.splitlines()]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
 class Command(BaseCommand):
@@ -117,7 +127,7 @@ class Command(BaseCommand):
                 log(f"--- Email {i} ---")
                 log(f"To: {', '.join(email.to)}")
                 log(f"Subject: {email.subject}")
-                log(f"Body:\n{email.body}")
+                log(f"Body:\n{body_text(email.body)}")
                 log("")
 
             # Test Scenario 2: Change CollabUser role to ADMIN
@@ -139,7 +149,7 @@ class Command(BaseCommand):
                 log(f"--- Email {i} ---")
                 log(f"To: {', '.join(email.to)}")
                 log(f"Subject: {email.subject}")
-                log(f"Body:\n{email.body}")
+                log(f"Body:\n{body_text(email.body)}")
                 log("")
 
             # Test Scenario 3: Remove CollabUser from TestAssessment
@@ -160,7 +170,7 @@ class Command(BaseCommand):
                 log(f"--- Email {i} ---")
                 log(f"To: {', '.join(email.to)}")
                 log(f"Subject: {email.subject}")
-                log(f"Body:\n{email.body}")
+                log(f"Body:\n{body_text(email.body)}")
                 log("")
 
             # Cleanup
