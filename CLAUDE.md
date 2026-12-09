@@ -24,6 +24,7 @@ No `makemigrations` target exists. For any other manage.py command, use `docker 
 - `makemigrations`
 - `dbrestore dev` or `dbrestore prod` restores a deployed env's dump locally. The Makefile db targets only use `local`. `local` is the shared dev dataset and is exempt from S3 age-based cleanup, so `make dbbackup` overwrites what every developer restores. Flags: `-f` force, `-n` skip the S3 download.
 - `update_translation_fields`, run after registering new translatable fields.
+- `render_email_examples > emails.html` prints one self-contained HTML page showing every email (real code paths, rolled back, locmem backend, prod links), for review by Product. Redirect it outside the repo.
 - `find_null_geometries`, `test_collaborator_emails`, `test_email_verification`: diagnostic commands in `src/tools/management/commands/`. Despite the names, these are not a test suite.
 
 There are no automated tests and no linter or formatter config. Follow PEP 8. The DB is exposed on host port 5433. `.env` (see README) must set `ENV` because settings call `os.environ.get("ENV").lower()`; `ENV` also prefixes S3 media paths (`AWS_LOCATION`).
