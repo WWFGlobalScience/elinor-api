@@ -119,7 +119,7 @@ def notify_collaborator_saved(sender, instance, created, **kwargs):
     if created:
         subject = f"Added as collaborator to {assessment.name}"
         message = f"You have been added as a collaborator ({role_name}) to the assessment {assessment.name}."
-        admin_message = f"A collaborator has been added to your assessment.\n\nThe user {user.get_full_name()} ({user.email}) has been added as a {role_name}."
+        admin_message = f"A collaborator has been added to your assessment.\n\nThe user {user.get_full_name()} ({user.email}) has been added with the role {role_name}."
     else:
         # Only notify if the role actually changed
         old_role = getattr(instance, '_old_role', None)
@@ -128,7 +128,7 @@ def notify_collaborator_saved(sender, instance, created, **kwargs):
 
         subject = f"Collaborator role updated for {assessment.name}"
         message = f"Your collaborator role for the assessment {assessment.name} has been updated to {role_name}."
-        admin_message = f"A collaborator role has been updated for your assessment.\n\nThe user {user.get_full_name()} ({user.email}) role has been updated to {role_name}."
+        admin_message = f"A collaborator role has been updated for your assessment.\n\nThe role of user {user.get_full_name()} ({user.email}) has been updated to {role_name}."
 
     notify_collaborator_change(
         subject=subject,
@@ -159,6 +159,7 @@ def notify_collaborator_deleted(sender, instance, **kwargs):
         message=message,
         assessment=assessment,
         user=user,
+        link=False,
     )
 
     notify_assessment_admins_collaborator_change(
@@ -166,4 +167,5 @@ def notify_collaborator_deleted(sender, instance, **kwargs):
         message=admin_message,
         assessment=assessment,
         user=user,
+        link=False,
     )

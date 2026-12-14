@@ -1,17 +1,13 @@
 {% extends "emails/base.html" %}
 {% block title %}Collaborator change for {{ assessment.name }}{% endblock %}
+{% block greeting %}{% include "emails/_greeting.html" with person=user %}{% endblock %}
 {% block body %}
-    <p>
-        {{ message }}
-    </p>
-    <p>
-        Assessment: {{ assessment.name }}<br />
-        Year: {{ assessment.year }}
-    </p>
-    <p>
-        You can view this assessment at <a href="{{ frontend_domain }}/assessments/{{ assessment.id }}">{{ frontend_domain }}/assessments/{{ assessment.id }}</a>.
-    </p>
-    <p>
-        Thank you
-    </p>
+  <p>
+    {{ message|linebreaksbr }}
+  </p>
+  <p>
+    Assessment: {{ assessment.name }}<br />
+    Year: {{ assessment.year }}
+  </p>
 {% endblock %}
+{% block cta %}{% if assessment_url %}{% include "emails/_cta.html" with url=assessment_url label="View assessment" %}{% endif %}{% endblock %}

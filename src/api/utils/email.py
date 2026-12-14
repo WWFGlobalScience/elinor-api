@@ -1,11 +1,10 @@
-import datetime
 import logging
 import smtplib
 import time
-from pathlib import Path
 from django.conf import settings
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import EmailMessage
 from django.template.loader import render_to_string
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import APIException
 from ..models import Collaborator
@@ -65,6 +64,28 @@ def send_with_retry(send, description):
         raise EmailSendFailed() from e
 
 
+def base_email_context():
+    """Context every email template (ours and allauth's) can rely on."""
+    return {
+        "frontend_domain": settings.FRONTEND_DOMAIN,
+        "api_domain": settings.API_DOMAIN,
+        "elinor_contact": settings.EMAIL_CONTACT,
+        "logo_url": f"{settings.API_DOMAIN}{settings.STATIC_URL}email/logo.png",
+        "timestamp": timezone.now().strftime("%Y-%m-%d %H:%M"),
+    }
+
+
+def assessment_url(assessment):
+    return f"{settings.FRONTEND_DOMAIN}/assessments/{assessment.pk}"
+
+
+def html_email_message(subject, html_content, **kwargs):
+    """Elinor emails are HTML-only: no text/plain alternative."""
+    msg = EmailMessage(subject, html_content, **kwargs)
+    msg.content_subtype = "html"
+    return msg
+
+
 def elinor_email(
     subject,
     template,
@@ -81,25 +102,14 @@ def elinor_email(
     point of the request.
     """
     _subject = f"[Elinor] {subject}"
-    path = Path(template).parent / Path(template).stem
-    template_dir = settings.TEMPLATES[0]["DIRS"][0]
-    template_html = f"{path}.html"
-    template_text = f"{path}.txt"
-
-    context = context or {}
-    context["frontend_domain"] = settings.FRONTEND_DOMAIN
-    context["elinor_contact"] = settings.EMAIL_CONTACT
-    context["timestamp"] = datetime.datetime.utcnow().replace(microsecond=0).isoformat()
-    text_content = render_to_string(template_text, context=context)
+    context = {**base_email_context(), **(context or {})}
+    html_content = render_to_string(template, context=context)
     from_email = from_email or settings.DEFAULT_FROM_EMAIL
     reply_to = reply_to or [settings.DEFAULT_FROM_EMAIL]
 
-    msg = EmailMultiAlternatives(
-        _subject, text_content, to=to, from_email=from_email, reply_to=reply_to
+    msg = html_email_message(
+        _subject, html_content, to=to, from_email=from_email, reply_to=reply_to
     )
-    if (Path(template_dir) / template_html).is_file():
-        html_content = render_to_string(template_html, context=context)
-        msg.attach_alternative(html_content, "text/html")
     try:
         send_with_retry(msg.send, _subject)
     except EmailSendFailed:
@@ -169,7 +179,7 @@ def notify_assessment_admins(**kwargs):
 
 def email_elinor_admins_flag(assessmentflag, admin_link):
     template = "emails/flag_elinor_admins.html"
-    subject = f"Elinor assessment flagged: {assessmentflag}"
+    subject = f"Assessment flagged: {assessmentflag.assessment.name}"
     context = {"assessmentflag": assessmentflag, "admin_link": admin_link}
 
     elinor_email(
@@ -182,8 +192,11 @@ def email_elinor_admins_flag(assessmentflag, admin_link):
 
 def email_assessment_admins_flag(assessmentflag, admin_emails):
     template = "emails/flag_assessment_admins.html"
-    subject = f"Elinor assessment flagged: {assessmentflag}"
-    context = {"assessmentflag": assessmentflag}
+    subject = f"Assessment flagged: {assessmentflag.assessment.name}"
+    context = {
+        "assessmentflag": assessmentflag,
+        "assessment_url": assessment_url(assessmentflag.assessment),
+    }
 
     elinor_email(
         subject,
@@ -195,7 +208,7 @@ def email_assessment_admins_flag(assessmentflag, admin_emails):
 
 def email_assessment_flagger(assessmentflag):
     template = "emails/flag_assessment_flagger.html"
-    subject = f"Elinor assessment flagged: {assessmentflag}"
+    subject = f"Assessment flagged: {assessmentflag.assessment.name}"
     context = {"assessmentflag": assessmentflag}
 
     elinor_email(
@@ -213,6 +226,11 @@ def notify_collaborator_change(**kwargs):
     context = {
         "message": kwargs["message"],
         "assessment": assessment,
+        # No link for removals: the user may no longer have access, or the
+        # assessment may be being deleted.
+        "assessment_url": (
+            assessment_url(assessment) if kwargs.get("link", True) else None
+        ),
         "user": user,
     }
 
@@ -231,6 +249,11 @@ def notify_assessment_admins_collaborator_change(**kwargs):
     context = {
         "message": kwargs["message"],
         "assessment": assessment,
+        # No link for removals: the user may no longer have access, or the
+        # assessment may be being deleted.
+        "assessment_url": (
+            assessment_url(assessment) if kwargs.get("link", True) else None
+        ),
         "user": user,
     }
     admins = Collaborator.objects.filter(assessment=assessment, role=Collaborator.ADMIN)
