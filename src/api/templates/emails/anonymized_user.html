@@ -1,0 +1,23 @@
+{% extends "emails/base.html" %}
+{% block title %}Your account has been deleted{% endblock %}
+{% block greeting %}<p style="margin: 0 0 15px 0;"><strong>Dear {{ name }},</strong></p>{% endblock %}
+{% block body %}
+  <p>
+    Your Elinor account has been deleted as you requested. Your name, username, email address and
+    affiliation have been removed, and you can no longer log in.
+  </p>
+  {% if assessments %}
+  <p>
+    The assessments you contributed to have not been deleted. Your contributions to them remain,
+    shown under the anonymous name <strong>{{ anonymous_name }}</strong>.
+  </p>
+  {% endif %}
+  <p>
+    Copies of your details remain in our database backups for about 2 months, until those
+    backups are rotated out.
+  </p>
+  <p>
+    This was the last email we will send to this address. If you have any questions, please contact
+    Elinor admins at <a href="mailto:{{ elinor_contact }}">{{ elinor_contact }}</a>.
+  </p>
+{% endblock %}

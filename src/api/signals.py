@@ -4,6 +4,7 @@ from django.core.files.storage import default_storage
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 from .utils.email import (
+    assessment_admin_emails,
     email_elinor_admins_flag,
     email_assessment_admins_flag,
     email_assessment_flagger,
@@ -87,10 +88,7 @@ def notify_assessment_flagged(sender, instance, created, **kwargs):
         reverse_str = f"admin:api_assessment_change"
         url = urls.reverse(reverse_str, args=[instance.assessment.pk])
         admin_link = f"{settings.API_DOMAIN}{url}"
-        assessment_admins = Collaborator.objects.filter(
-            assessment=instance.assessment, role=Collaborator.ADMIN
-        )
-        admin_emails = [a.user.email for a in assessment_admins]
+        admin_emails = assessment_admin_emails(instance.assessment)
 
         email_elinor_admins_flag(instance, admin_link)
         email_assessment_admins_flag(instance, admin_emails)
@@ -110,16 +108,24 @@ def store_old_collaborator_role(sender, instance, **kwargs):
         instance._old_role = None
 
 
+def collaborator_label(user):
+    """Name and email for admin notifications; a deleted account's email is a catchall."""
+    if Profile.user_is_anonymized(user):
+        return user.get_full_name()
+    return f"{user.get_full_name()} ({user.email})"
+
+
 @receiver(post_save, sender=Collaborator)
 def notify_collaborator_saved(sender, instance, created, **kwargs):
     assessment = instance.assessment
     user = instance.user
+    user_label = collaborator_label(user)
     role_name = instance.get_role_display()
 
     if created:
         subject = f"Added as collaborator to {assessment.name}"
         message = f"You have been added as a collaborator ({role_name}) to the assessment {assessment.name}."
-        admin_message = f"A collaborator has been added to your assessment.\n\nThe user {user.get_full_name()} ({user.email}) has been added with the role {role_name}."
+        admin_message = f"A collaborator has been added to your assessment.\n\nThe user {user_label} has been added with the role {role_name}."
     else:
         # Only notify if the role actually changed
         old_role = getattr(instance, '_old_role', None)
@@ -128,7 +134,7 @@ def notify_collaborator_saved(sender, instance, created, **kwargs):
 
         subject = f"Collaborator role updated for {assessment.name}"
         message = f"Your collaborator role for the assessment {assessment.name} has been updated to {role_name}."
-        admin_message = f"A collaborator role has been updated for your assessment.\n\nThe role of user {user.get_full_name()} ({user.email}) has been updated to {role_name}."
+        admin_message = f"A collaborator role has been updated for your assessment.\n\nThe role of user {user_label} has been updated to {role_name}."
 
     notify_collaborator_change(
         subject=subject,
@@ -149,10 +155,11 @@ def notify_collaborator_saved(sender, instance, created, **kwargs):
 def notify_collaborator_deleted(sender, instance, **kwargs):
     assessment = instance.assessment
     user = instance.user
+    user_label = collaborator_label(user)
 
     subject = f"Removed as collaborator from {assessment.name}"
     message = f"You have been removed as a collaborator from the assessment {assessment.name}."
-    admin_message = f"A collaborator has been removed from your assessment.\n\nThe user {user.get_full_name()} ({user.email}) has been removed."
+    admin_message = f"A collaborator has been removed from your assessment.\n\nThe user {user_label} has been removed."
 
     notify_collaborator_change(
         subject=subject,

@@ -1,0 +1,22 @@
+{% extends "emails/base.html" %}
+{% block title %}{% if assessment.sole_admin %}{{ assessment.name }} needs a new admin{% else %}Collaborator account deleted for {{ assessment.name }}{% endif %}{% endblock %}
+{% block body %}
+  <p>
+    {% if assessment.sole_admin %}Assessment Collaborator:{% else %}Assessment Admin:{% endif %}
+  </p>
+  <p>
+    {% if assessment.sole_admin %}{{ name }}, the only admin of this assessment,{% else %}{{ name }} ({{ assessment.role }}){% endif %}
+    has deleted their Elinor account. Their contributions remain, under an anonymous name.
+  </p>
+  {% if assessment.sole_admin %}
+  <p>
+    The assessment no longer has an admin. If you would like to become its admin, please contact
+    Elinor admins at <a href="mailto:{{ elinor_contact }}">{{ elinor_contact }}</a>.
+  </p>
+  {% endif %}
+  <p>
+    Assessment: {{ assessment.name }}<br />
+    Year: {{ assessment.year }}
+  </p>
+{% endblock %}
+{% block cta %}{% include "emails/_cta.html" with url=assessment_url label="View assessment" %}{% endblock %}

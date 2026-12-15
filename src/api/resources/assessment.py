@@ -1,6 +1,7 @@
 import io
 from datetime import datetime
 from django.conf import settings
+from django.db import transaction
 from django.http import FileResponse
 from django_countries import countries
 from django_countries.serializers import CountryFieldMixin
@@ -22,6 +23,7 @@ from .base import (
     BaseAPIFilterSet,
     BaseAPIViewSet,
     user_choice_qs,
+    validate_not_anonymized,
     PrimaryKeyExpandedField,
     ReadOnlyChoiceSerializer,
     UserSerializer,
@@ -118,6 +120,10 @@ class AssessmentSerializer(BaseAPISerializer):
     # noinspection PyMethodMayBeStatic
     def get_score(self, obj):
         return assessment_score(attribute_scores(obj))
+
+    def validate_person_responsible(self, value):
+        current = self.instance.person_responsible if self.instance else None
+        return validate_not_anonymized(value, current)
 
     def validate_checkout(self, value):
         request_user = self.context["request"].user
@@ -324,6 +330,10 @@ class CollaboratorSerializer(BaseAPISerializer):
         serializer=ReadOnlyChoiceSerializer,
     )
 
+    def validate_user(self, value):
+        current = self.instance.user if self.instance else None
+        return validate_not_anonymized(value, current)
+
     class Meta:
         model = Collaborator
         exclude = []
@@ -348,12 +358,24 @@ class CollaboratorViewSet(BaseAPIViewSet):
         return get_assessment_related_queryset(self.request.user, Collaborator)
 
     def is_last_admin(self):
+        """
+        True if obj is the assessment's only remaining working admin. Admins whose
+        accounts were deleted (anonymized) or deactivated don't count.
+        """
         obj = self.get_object()
-        assessment = obj.assessment
-        admins = Collaborator.objects.filter(
-            assessment=assessment, role=Collaborator.ADMIN
+        # Lock the admin rows (callers hold a transaction) so two admins
+        # stepping down at once can't both pass this check
+        list(
+            Collaborator.objects.filter(assessment=obj.assessment)
+            .admins()
+            .order_by("pk")
+            .select_for_update()
+            .values_list("pk", flat=True)
         )
-        return admins.count() < 2 and obj.pk == admins[0].pk
+        admins = Collaborator.objects.filter(assessment=obj.assessment).admins().reachable()
+        return (
+            admins.filter(pk=obj.pk).exists() and not admins.exclude(pk=obj.pk).exists()
+        )
 
     def perform_update(self, serializer):
         original_obj = self.get_object()
@@ -370,17 +392,19 @@ class CollaboratorViewSet(BaseAPIViewSet):
             raise serializers.ValidationError(
                 {"user": "Collaborator user may not be changed"}
             )
-        if self.is_last_admin():
-            raise serializers.ValidationError(
-                f"You are the last admin for {original_obj.assessment}. Create another admin before you relinquish."
-            )
-        super().perform_update(serializer)
+        with transaction.atomic():
+            if self.is_last_admin():
+                raise serializers.ValidationError(
+                    f"You are the last admin for {original_obj.assessment}. Create another admin before you relinquish."
+                )
+            super().perform_update(serializer)
 
     def perform_destroy(self, serializer):
         obj = self.get_object()
         assessment = obj.assessment
-        if self.is_last_admin():
-            raise serializers.ValidationError(
-                f"You are the last admin for {assessment}. Create another admin before you relinquish."
-            )
-        super().perform_destroy(serializer)
+        with transaction.atomic():
+            if self.is_last_admin():
+                raise serializers.ValidationError(
+                    f"You are the last admin for {assessment}. Create another admin before you relinquish."
+                )
+            super().perform_destroy(serializer)

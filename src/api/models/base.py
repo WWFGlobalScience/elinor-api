@@ -116,9 +116,25 @@ class Profile(BaseModel):
         Organization, on_delete=models.SET_NULL, blank=True, null=True
     )
     accept_tor = models.BooleanField(default=False, verbose_name=_("accept ToR"))
+    anonymized_on = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         verbose_name = _("user profile")
+
+    @property
+    def is_anonymized(self):
+        """True if the user deleted their account (api/utils/anonymize.py)."""
+        return self.anonymized_on is not None
+
+    @staticmethod
+    def user_is_anonymized(user):
+        """
+        user.profile.is_anonymized, but False when the profile is missing, e.g.
+        while a User delete cascades: Django removes the profile before the
+        Collaborator post_delete signals run.
+        """
+        profile = getattr(user, "profile", None)
+        return profile is not None and profile.is_anonymized
 
     def __str__(self):
         name = self.user.get_full_name()

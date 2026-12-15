@@ -246,8 +246,18 @@ class Assessment(BaseModel):
         return f"{self.name} {self.organization} {self.year}"
 
 
+class CollaboratorQuerySet(models.QuerySet):
+    def admins(self):
+        return self.filter(role__gte=Collaborator.ADMIN)
+
+    def reachable(self):
+        """Collaborators who can still act and receive email: not deleted or inactive."""
+        return self.filter(user__is_active=True, user__profile__anonymized_on__isnull=True)
+
+
 class Collaborator(BaseModel):
     assessment_lookup = "assessment"
+    objects = CollaboratorQuerySet.as_manager()
 
     ADMIN = 70
     CONTRIBUTOR = 40

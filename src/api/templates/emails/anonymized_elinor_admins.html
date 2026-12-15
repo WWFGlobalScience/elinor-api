@@ -1,0 +1,37 @@
+{% extends "emails/base.html" %}
+{% block title %}User account deleted{% endblock %}
+{% block body %}
+  <p>
+    Elinor Admin:
+  </p>
+  <p>
+    {{ name }} (username {{ username }}, user id {{ user_id }}) has deleted their Elinor account.
+    Their personal details have been removed, and they now appear as <strong>{{ anonymous_name }}</strong>
+    on the assessments they worked on.
+  </p>
+  {% if needs_admin %}
+  <p>
+    <strong>These assessments no longer have an admin.</strong> Their other collaborators have been
+    asked to contact you if they want to take over. Please assign a new admin:
+  </p>
+  <ul>
+    {% for assessment in needs_admin %}
+    <li><a href="{{ frontend_domain }}/assessments/{{ assessment.id }}">{{ assessment.name }}</a> ({{ assessment.year }}, id {{ assessment.id }}){% if not assessment.recipients %}: no other collaborators{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if assessments %}
+  <p>
+    All assessments they collaborated on:
+  </p>
+  <ul>
+    {% for assessment in assessments %}
+    <li>{{ assessment.name }} ({{ assessment.year }}, id {{ assessment.id }}): {{ assessment.role }}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>
+    They were not a collaborator on any assessment.
+  </p>
+  {% endif %}
+{% endblock %}
