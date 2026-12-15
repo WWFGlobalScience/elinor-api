@@ -181,7 +181,9 @@ class UserProfileAdmin(UserAdmin, BaseAdmin):
             # Lock the row (anonymize_user locks it first) and re-read it, so a
             # save waits for a deletion in progress and then sees it. Profile is
             # left to load afterwards so it is read fresh too.
-            obj = UserModel.objects.select_for_update().get(pk=obj.pk)
+            # None if it was deleted meanwhile: Django's views handle that as
+            # "doesn't exist"
+            obj = UserModel.objects.select_for_update().filter(pk=obj.pk).first()
         return obj
 
     def user_change_password(self, request, id, form_url=""):
