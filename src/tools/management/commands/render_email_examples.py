@@ -268,14 +268,16 @@ class Command(BaseCommand):
 
         start = len(self.examples)
         self.capture("Account deleted", "", delete_account)
+        # Sent in this order: the user, Elinor admins, then one per assessment
+        # by name (Coastal Park, where Tara was the only admin, then Marine Reserve)
         relabel = [
+            ("Account deleted (to the user)", "User who deleted their account"),
             ("Account deleted (to Elinor admins)", "Elinor admins"),
             (
                 "Account deleted (to collaborators, when it leaves an assessment with no admin)",
                 "Assessment collaborators",
             ),
             ("Account deleted (to assessment admins)", "Assessment admins"),
-            ("Account deleted (to the user)", "User who deleted their account"),
         ]
         assert len(self.examples) - start == len(relabel), "expected 4 account-deleted emails"
         for i, (label, recipient) in enumerate(relabel):

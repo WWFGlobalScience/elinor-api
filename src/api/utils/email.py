@@ -329,6 +329,12 @@ def email_anonymization(snapshot):
         logger.exception("Couldn't open an SMTP connection; sending one by one")
         connection = None
 
+    def close():
+        try:
+            connection.close()
+        except Exception:
+            logger.exception("Couldn't close the SMTP connection")
+
     def send(*args, **kwargs):
         # Each email on its own: one failure (template error, unset
         # EMAIL_CONTACT...) must not stop the others
@@ -338,13 +344,13 @@ def email_anonymization(snapshot):
             logger.exception("Failed to send account-deleted email %r", args[0])
             if connection is not None:
                 # Drop a possibly broken session; the next send reopens it
-                connection.close()
+                close()
 
     try:
         _send_anonymization_emails(snapshot, context, send)
     finally:
         if connection is not None:
-            connection.close()
+            close()
 
 
 def _send_anonymization_emails(snapshot, context, send):

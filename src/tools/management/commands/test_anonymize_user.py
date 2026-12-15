@@ -14,6 +14,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sessions.models import Session
 from django.core import mail
+from django.core.mail.backends.locmem import EmailBackend as LocmemBackend
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.test import Client, TestCase, override_settings
@@ -451,6 +452,34 @@ class Command(BaseCommand):
         )
         r = web.get(change_url)
         self.expect("admin still shows it read-only", r.status_code == 200, r.status_code)
+        r = web.post(
+            f"/admin/auth/user/{target.pk}/password/",
+            {"password1": "Restored-pw-123", "password2": "Restored-pw-123",
+             "usable_password": "true"},
+        )
+        target.refresh_from_db()
+        self.expect(
+            "admin password change refused for a deleted account",
+            r.status_code == 403 and not target.has_usable_password(),
+            r.status_code,
+        )
+
+        # A request authenticated just before the deletion: its user object
+        # is stale and still looks active
+        Collaborator.objects.create(assessment=both, user=gone, role=Collaborator.ADMIN)
+        stale_gone = User.objects.get(pk=gone.pk)
+        stale_gone.is_active = True
+        stale_client = APIClient()
+        stale_client.force_authenticate(stale_gone)
+        r = stale_client.patch(
+            f"/v2/assessments/{both.pk}/", {"name": "Restored name"}, format="json"
+        )
+        both.refresh_from_db()
+        self.expect(
+            "assessment edit from a pre-deletion request refused",
+            r.status_code == 403 and both.name != "Restored name",
+            r.status_code,
+        )
 
         self.stdout.write("Verification emails")
         mail.outbox = []
@@ -528,8 +557,13 @@ class Command(BaseCommand):
         names = iter(
             [(taken.username, "Taken", "Name"), ("fresh_name_test", "Fresh", "Name")]
         )
+        class CloseFails(LocmemBackend):
+            def close(self):
+                raise OSError("simulated close failure")
+
         mail.outbox = []
         with (
+            mock.patch.object(email_module, "get_connection", lambda: CloseFails()),
             mock.patch.object(email_module, "elinor_email", failing_send),
             mock.patch.object(
                 anonymize_module, "_anonymous_identity", lambda _: next(names)
@@ -544,7 +578,8 @@ class Command(BaseCommand):
             leaver.username,
         )
         self.expect(
-            "Elinor-admin email still sent after the user's email failed",
+            "Elinor-admin email still sent after the user's email failed"
+            " and closing the connection failed",
             [m.to for m in mail.outbox] == [[CONTACT]],
             [m.to for m in mail.outbox],
         )

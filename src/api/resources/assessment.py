@@ -1,6 +1,7 @@
 import io
 from datetime import datetime
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.http import FileResponse
 from django_countries import countries
@@ -14,6 +15,7 @@ from django_filters import (
 from pathlib import Path
 from rest_framework import serializers, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
@@ -179,9 +181,15 @@ class AssessmentViewSet(BaseAPIViewSet):
     def perform_update(self, serializer):
         user = self.request.user
         original_assessment = self.get_object()
-        edited_assessment = serializer.save()
-        enforce_required_attributes(edited_assessment)
-        log_assessment_change(original_assessment, edited_assessment, user)
+        with transaction.atomic():
+            # Wait for an account deletion in progress (it locks this row first),
+            # so a checkout can't be saved after the deletion released it
+            locked = get_user_model().objects.select_for_update().get(pk=user.pk)
+            if not locked.is_active:
+                raise PermissionDenied("This account is no longer active.")
+            edited_assessment = serializer.save()
+            enforce_required_attributes(edited_assessment)
+            log_assessment_change(original_assessment, edited_assessment, user)
         notify_assessment_checkout(original_assessment, edited_assessment, user)
 
     @action(detail=True, methods=["GET", "POST"])

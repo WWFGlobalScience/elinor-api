@@ -5,6 +5,7 @@ from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth import get_user_model
 from django.contrib.gis.admin import GISModelAdmin
+from django.db import transaction
 from django.http import HttpResponse, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -169,6 +170,25 @@ class UserProfileAdmin(UserAdmin, BaseAdmin):
         if obj is not None and Profile.user_is_anonymized(obj):
             return False
         return super().has_change_permission(request, obj)
+
+    def get_object(self, request, object_id, from_field=None):
+        obj = super().get_object(request, object_id, from_field)
+        if (
+            obj is not None
+            and request.method == "POST"
+            and transaction.get_connection().in_atomic_block
+        ):
+            # Lock the row (anonymize_user locks it first) and re-read it, so a
+            # save waits for a deletion in progress and then sees it. Profile is
+            # left to load afterwards so it is read fresh too.
+            obj = UserModel.objects.select_for_update().get(pk=obj.pk)
+        return obj
+
+    def user_change_password(self, request, id, form_url=""):
+        # Django doesn't run this view in a transaction; it needs one for the
+        # lock in get_object
+        with transaction.atomic():
+            return super().user_change_password(request, id, form_url)
 
     def get_inline_instances(self, request, obj=None):
         if not obj:

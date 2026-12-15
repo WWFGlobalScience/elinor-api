@@ -83,21 +83,26 @@ def _delete_sessions(user):
 
 def _snapshot(user):
     """Everything the notification emails need, captured before anonymizing."""
-    collaborations = list(
-        Collaborator.objects.filter(user=user)
-        .select_related("assessment")
-        .order_by("assessment__name")
+    assessment_ids = list(
+        Collaborator.objects.filter(user=user).values_list("assessment_id", flat=True)
     )
     # Lock the admin rows of these assessments before counting admins. Without
     # it, two co-admins deleting at the same moment each see the other as a
     # working admin, and nobody is told the assessment needs a new one. One
     # query in pk order, so concurrent deletions take the locks in the same order.
     list(
-        Collaborator.objects.filter(assessment__in=[c.assessment_id for c in collaborations])
+        Collaborator.objects.filter(assessment__in=assessment_ids)
         .admins()
         .order_by("pk")
         .select_for_update()
         .values_list("pk", flat=True)
+    )
+    # Read the user's own roles only now, after the locks: a role change that
+    # committed while we waited must count
+    collaborations = list(
+        Collaborator.objects.filter(user=user)
+        .select_related("assessment")
+        .order_by("assessment__name")
     )
     assessments = []
     for collab in collaborations:
