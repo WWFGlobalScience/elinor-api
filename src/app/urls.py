@@ -15,7 +15,7 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import include, path
-from api.resources.authuser import NewEmailConfirmation
+from api.resources.authuser import AnonymizeUser, NewEmailConfirmation
 from api.urls import api_urls
 from dj_rest_auth.registration.views import VerifyEmailView, ConfirmEmailView
 from dj_rest_auth.views import PasswordResetConfirmView
@@ -26,6 +26,11 @@ urlpatterns = [
     path("v2/", include(api_urls), name="api-root"),
     path(
         "api-sessionauth/", include("rest_framework.urls", namespace="rest_framework")
+    ),
+    path(
+        "rest-auth/user/anonymize/",
+        AnonymizeUser.as_view(),
+        name="rest_user_anonymize",
     ),
     path("rest-auth/", include("dj_rest_auth.urls")),
     path(

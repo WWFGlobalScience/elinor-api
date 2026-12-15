@@ -22,11 +22,12 @@ from django.contrib.sessions.middleware import SessionMiddleware
 from django.core import mail
 from django.core.management.base import BaseCommand
 from django.db import transaction
-from django.test import RequestFactory, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 
 from api.adapter import ElinorAccountAdapter
 from api.models import Assessment, AssessmentFlag, Collaborator
 from api.resources.authuser import FrontendURLPasswordResetForm
+from api.utils.anonymize import anonymize_user
 from api.utils.assessment import notify_assessment_checkout
 from api.utils.email import email_assessment_admins, email_elinor_admins
 
@@ -237,6 +238,48 @@ class Command(BaseCommand):
                 assessment=assessment,
             ),
         )
+
+        # Account deletion: Tara is the only admin of one assessment (Carlos is
+        # asked to take over) and a contributor on Ana's (Ana is notified).
+        leaver = User.objects.create_user(
+            "tara.example", "tara@example.org", first_name="Tara", last_name="Leaver"
+        )
+        orphan = Assessment.objects.create(
+            name="Example Coastal Park", person_responsible=leaver, year=2025
+        )
+
+        def add_leaver_collaborations():
+            Collaborator.objects.create(
+                assessment=orphan, user=leaver, role=Collaborator.ADMIN
+            )
+            Collaborator.objects.create(
+                assessment=orphan, user=collaborator, role=Collaborator.CONTRIBUTOR
+            )
+            Collaborator.objects.create(
+                assessment=assessment, user=leaver, role=Collaborator.CONTRIBUTOR
+            )
+
+        self.discard(add_leaver_collaborations)
+
+        def delete_account():
+            # The emails are sent on commit, which never happens here
+            with TestCase.captureOnCommitCallbacks(execute=True):
+                anonymize_user(leaver)
+
+        start = len(self.examples)
+        self.capture("Account deleted", "", delete_account)
+        relabel = [
+            ("Account deleted (to Elinor admins)", "Elinor admins"),
+            (
+                "Account deleted (to collaborators, when it leaves an assessment with no admin)",
+                "Assessment collaborators",
+            ),
+            ("Account deleted (to assessment admins)", "Assessment admins"),
+            ("Account deleted (to the user)", "User who deleted their account"),
+        ]
+        assert len(self.examples) - start == len(relabel), "expected 4 account-deleted emails"
+        for i, (label, recipient) in enumerate(relabel):
+            self.examples[start + i] = (label, recipient, self.examples[start + i][2])
 
         # allauth: signup email confirmation and password reset
         request = RequestFactory().post("/", HTTP_HOST=settings.API_DOMAIN.split("//")[-1])

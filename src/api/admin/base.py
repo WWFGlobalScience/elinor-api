@@ -143,12 +143,32 @@ class UserProfileInline(admin.StackedInline):
     can_delete = False
     verbose_name_plural = "Profile"
     fk_name = "user"
+    readonly_fields = ["anonymized_on"]
 
 
 @admin.register(UserModel)
 class UserProfileAdmin(UserAdmin, BaseAdmin):
     readonly_fields = []
     inlines = (UserProfileInline,)
+    list_display = UserAdmin.list_display + ("anonymized_on",)
+    list_filter = UserAdmin.list_filter + (
+        ("profile__anonymized_on", admin.EmptyFieldListFilter),
+    )
+
+    @admin.display(description="anonymized on", ordering="profile__anonymized_on")
+    def anonymized_on(self, obj):
+        return obj.profile.anonymized_on if hasattr(obj, "profile") else None
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("profile")
+
+    def has_change_permission(self, request, obj=None):
+        # Deleted (anonymized) accounts are view-only: saving a change form that
+        # was opened before the deletion would restore the real identity.
+        # Django reloads obj on POST, so this also catches stale pages.
+        if obj is not None and Profile.user_is_anonymized(obj):
+            return False
+        return super().has_change_permission(request, obj)
 
     def get_inline_instances(self, request, obj=None):
         if not obj:

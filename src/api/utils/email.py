@@ -2,12 +2,12 @@ import logging
 import smtplib
 import time
 from django.conf import settings
-from django.core.mail import EmailMessage
+from django.core.mail import EmailMessage, get_connection
 from django.template.loader import render_to_string
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import APIException
-from ..models import Collaborator
+from ..models import Collaborator, Profile
 
 logger = logging.getLogger(__name__)
 
@@ -94,27 +94,52 @@ def elinor_email(
     from_email=None,
     reply_to=None,
     raise_on_failure=False,
+    connection=None,
 ):
     """
     Send an Elinor email. Most callers send notifications as a side effect of a
     successful write, so by default a send failure is logged and swallowed rather
     than failing the request; pass raise_on_failure=True when the email is the
-    point of the request.
+    point of the request. Pass an open `connection` to send several emails over
+    one SMTP session.
     """
-    _subject = f"[Elinor] {subject}"
+    # Names in subjects are user input; a line break would make Django refuse
+    # the header (BadHeaderError)
+    _subject = " ".join(f"[Elinor] {subject}".split())
     context = {**base_email_context(), **(context or {})}
     html_content = render_to_string(template, context=context)
     from_email = from_email or settings.DEFAULT_FROM_EMAIL
     reply_to = reply_to or [settings.DEFAULT_FROM_EMAIL]
 
     msg = html_email_message(
-        _subject, html_content, to=to, from_email=from_email, reply_to=reply_to
+        _subject,
+        html_content,
+        to=to,
+        from_email=from_email,
+        reply_to=reply_to,
+        connection=connection,
     )
     try:
         send_with_retry(msg.send, _subject)
     except EmailSendFailed:
         if raise_on_failure:
             raise
+
+
+def assessment_admin_emails(assessment, exclude_user=None):
+    """
+    Email addresses of the assessment's working admins. Admins whose accounts were
+    deleted (anonymized) or deactivated are left out: their address is a catchall.
+    """
+    admins = (
+        Collaborator.objects.filter(assessment=assessment)
+        .admins()
+        .reachable()
+        .select_related("user")
+    )
+    if exclude_user is not None:
+        admins = admins.exclude(user=exclude_user)
+    return [admin.user.email for admin in admins]
 
 
 def email_elinor_admins(**kwargs):
@@ -146,8 +171,12 @@ def email_assessment_admins(**kwargs):
         "from_email": from_email,
         "assessment": assessment,
     }
-    admins = Collaborator.objects.filter(assessment=assessment, role=Collaborator.ADMIN)
-    admin_emails = [admin.user.email for admin in admins]
+    admin_emails = assessment_admin_emails(assessment)
+    if not admin_emails and assessment is not None:
+        # Nobody can receive it (e.g. the only admin deleted their account), so
+        # Elinor admins get it instead of the sender's message going nowhere.
+        admin_emails = [settings.EMAIL_CONTACT]
+        context["no_admin"] = True
 
     elinor_email(
         kwargs["subject"],
@@ -166,8 +195,9 @@ def notify_assessment_admins(**kwargs):
         "message": kwargs["message"],
         "assessment": assessment,
     }
-    admins = Collaborator.objects.filter(assessment=assessment, role=Collaborator.ADMIN)
-    admin_emails = [admin.user.email for admin in admins]
+    admin_emails = assessment_admin_emails(assessment)
+    if not admin_emails:
+        return
 
     elinor_email(
         kwargs["subject"],
@@ -191,6 +221,8 @@ def email_elinor_admins_flag(assessmentflag, admin_link):
 
 
 def email_assessment_admins_flag(assessmentflag, admin_emails):
+    if not admin_emails:
+        return
     template = "emails/flag_assessment_admins.html"
     subject = f"Assessment flagged: {assessmentflag.assessment.name}"
     context = {
@@ -233,6 +265,9 @@ def notify_collaborator_change(**kwargs):
         ),
         "user": user,
     }
+    if Profile.user_is_anonymized(user):
+        # Their address is a catchall; they asked not to hear from us again
+        return
 
     elinor_email(
         kwargs["subject"],
@@ -255,10 +290,11 @@ def notify_assessment_admins_collaborator_change(**kwargs):
             assessment_url(assessment) if kwargs.get("link", True) else None
         ),
         "user": user,
+        # A deleted account's address is a meaningless catchall
+        "user_email": None if Profile.user_is_anonymized(user) else user.email,
     }
-    admins = Collaborator.objects.filter(assessment=assessment, role=Collaborator.ADMIN)
     # Exclude the affected user to avoid duplicate emails (they get their own notification)
-    admin_emails = [admin.user.email for admin in admins if admin.user != user]
+    admin_emails = assessment_admin_emails(assessment, exclude_user=user)
 
     if admin_emails:
         elinor_email(
@@ -266,4 +302,85 @@ def notify_assessment_admins_collaborator_change(**kwargs):
             template,
             admin_emails,
             context=context,
+        )
+
+
+def email_anonymization(snapshot):
+    """
+    Notify everyone concerned that a user deleted (anonymized) their account.
+    `snapshot` is built by api.utils.anonymize before the user's details were
+    replaced, so these emails use the real name, never the User object.
+    """
+    context = {
+        "name": snapshot["name"],
+        "username": snapshot["username"],
+        "user_id": snapshot["user_id"],
+        "anonymous_name": snapshot["anonymous_name"],
+        "assessments": snapshot["assessments"],
+        "needs_admin": [a for a in snapshot["assessments"] if a["sole_admin"]],
+    }
+
+    # One SMTP session for all of them: a user on many assessments means many
+    # emails, all sent before the response returns
+    connection = get_connection()
+    try:
+        connection.open()
+    except Exception:
+        logger.exception("Couldn't open an SMTP connection; sending one by one")
+        connection = None
+
+    def send(*args, **kwargs):
+        # Each email on its own: one failure (template error, unset
+        # EMAIL_CONTACT...) must not stop the others
+        try:
+            elinor_email(*args, raise_on_failure=True, connection=connection, **kwargs)
+        except Exception:
+            logger.exception("Failed to send account-deleted email %r", args[0])
+            if connection is not None:
+                # Drop a possibly broken session; the next send reopens it
+                connection.close()
+
+    try:
+        _send_anonymization_emails(snapshot, context, send)
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def _send_anonymization_emails(snapshot, context, send):
+    # The user's own confirmation first, so it goes out even if the request
+    # is cut short while the rest are sent
+    send(
+        "Your account has been deleted",
+        "emails/anonymized_user.html",
+        [snapshot["email"]],
+        context=context,
+    )
+
+    send(
+        "User account deleted",
+        "emails/anonymized_elinor_admins.html",
+        [settings.EMAIL_CONTACT],
+        context=context,
+    )
+
+    for assessment in snapshot["assessments"]:
+        if not assessment["recipients"]:
+            continue
+        subject = (
+            f"{assessment['name']} needs a new admin"
+            if assessment["sole_admin"]
+            else f"Collaborator account deleted for {assessment['name']}"
+        )
+        send(
+            subject,
+            "emails/anonymized_assessment_collaborators.html",
+            assessment["recipients"],
+            context={
+                **context,
+                "assessment": assessment,
+                "assessment_url": (
+                    f"{settings.FRONTEND_DOMAIN}/assessments/{assessment['id']}"
+                ),
+            },
         )

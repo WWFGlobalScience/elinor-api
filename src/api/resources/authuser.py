@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 from allauth.account import app_settings
 from allauth.account.adapter import get_adapter
 from allauth.account.forms import default_token_generator
@@ -14,12 +16,14 @@ from django.contrib.sites.shortcuts import get_current_site
 from django.db import IntegrityError, transaction
 from rest_framework import serializers, status
 from rest_framework.generics import get_object_or_404
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from api.models import Organization
 from api.resources.base import User
+from api.utils.anonymize import AlreadyAnonymized, anonymize_user
 
 
 class IExactLoginSerializer(LoginSerializer):
@@ -115,8 +119,12 @@ class NewEmailConfirmation(APIView):
 
         # Match auth_user.email case-insensitively: that is the address login
         # requires to be verified and the one the confirmation is sent to.
+        # Deleted (anonymized) accounts are treated as unknown: their address is a
+        # catchall, and a different answer would reveal which accounts are deleted
         user_ids = set(
-            User.objects.filter(email__iexact=email).values_list("id", flat=True)
+            User.objects.filter(
+                email__iexact=email, profile__anonymized_on__isnull=True
+            ).values_list("id", flat=True)
         )
 
         if not user_ids:
@@ -190,3 +198,51 @@ class FrontendURLPasswordResetForm(AllAuthPasswordResetForm):
 
 class FrontendURLPasswordResetSerializer(PasswordResetSerializer):
     password_reset_form_class = FrontendURLPasswordResetForm
+
+
+class AnonymizeUserThrottle(UserRateThrottle):
+    # Limits password guessing with a stolen token. The default cache is
+    # per-process, so the effective limit is this times the gunicorn workers.
+    scope = "anonymize_user"
+    rate = "5/hour"
+
+
+class AnonymizeUser(APIView):
+    """
+    Delete (anonymize) the requesting user's account. Irreversible: see
+    api/utils/anonymize.py. The user's auth token no longer works afterwards.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AnonymizeUserThrottle]
+
+    def post(self, request):
+        user = request.user
+        if user.is_staff or user.is_superuser:
+            return Response(
+                {
+                    "message": "Staff accounts can't be deleted here. "
+                    "Please contact another Elinor admin."
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        data = request.data if isinstance(request.data, Mapping) else {}
+        password = data.get("password")
+        if not isinstance(password, str) or not password:
+            return Response(
+                {"password": ["Password is required."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not user.check_password(password):
+            return Response(
+                {"password": ["Password is incorrect."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            result = anonymize_user(user)
+        except AlreadyAnonymized:
+            return Response(
+                {"message": "This account has already been deleted."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(result, status=status.HTTP_200_OK)
