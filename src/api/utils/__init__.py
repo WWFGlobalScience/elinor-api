@@ -2,6 +2,7 @@ import re
 import subprocess
 import traceback
 from django.db.models.fields.related import ManyToManyField
+from django.http import Http404
 from django.utils.html import strip_tags
 from typing import Optional
 from zipfile import ZipFile
@@ -77,3 +78,20 @@ def unzip_file(file, temppath):
 
 def get_m2m_fields(model):
     return [field.name for field in model._meta.get_fields() if isinstance(field, ManyToManyField)]
+
+
+def lock_or_404(model, pk):
+    """
+    Lock the row and return it as it is now; call inside a transaction before
+    saving. Saving a row deleted meanwhile (delete_test_assessments) would insert
+    it again.
+    """
+    obj = model.objects.select_for_update().filter(pk=pk).first()
+    if obj is None:
+        raise Http404(f"This {model._meta.verbose_name} was deleted.")
+    return obj
+
+
+def parse_ids(value):
+    """Comma-separated integer IDs -> set; raises ValueError."""
+    return {int(i) for i in value.split(",") if i.strip()}

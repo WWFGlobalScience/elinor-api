@@ -126,6 +126,15 @@ def elinor_email(
             raise
 
 
+def close_quietly(connection):
+    """Close an SMTP connection, e.g. a possibly broken one after a failed send;
+    the next send reopens it. Logs rather than raises."""
+    try:
+        connection.close()
+    except Exception:
+        logger.exception("Couldn't close the SMTP connection")
+
+
 def assessment_admin_emails(assessment, exclude_user=None):
     """
     Email addresses of the assessment's working admins. Admins whose accounts were
@@ -305,6 +314,20 @@ def notify_assessment_admins_collaborator_change(**kwargs):
         )
 
 
+def email_test_assessment_deleted(notice):
+    """`notice` is captured before the delete. Raises EmailSendFailed."""
+    elinor_email(
+        f"Test assessment deleted: {notice['name']}",
+        "emails/deleted_test_assessment_admins.html",
+        notice["recipients"],
+        context={
+            "assessment": notice,
+            "retention_days": settings.TEST_ASSESSMENT_RETENTION_DAYS,
+        },
+        raise_on_failure=True,
+    )
+
+
 def email_anonymization(snapshot):
     """
     Notify everyone concerned that a user deleted (anonymized) their account.
@@ -329,12 +352,6 @@ def email_anonymization(snapshot):
         logger.exception("Couldn't open an SMTP connection; sending one by one")
         connection = None
 
-    def close():
-        try:
-            connection.close()
-        except Exception:
-            logger.exception("Couldn't close the SMTP connection")
-
     def send(*args, **kwargs):
         # Each email on its own: one failure (template error, unset
         # EMAIL_CONTACT...) must not stop the others
@@ -343,14 +360,13 @@ def email_anonymization(snapshot):
         except Exception:
             logger.exception("Failed to send account-deleted email %r", args[0])
             if connection is not None:
-                # Drop a possibly broken session; the next send reopens it
-                close()
+                close_quietly(connection)
 
     try:
         _send_anonymization_emails(snapshot, context, send)
     finally:
         if connection is not None:
-            close()
+            close_quietly(connection)
 
 
 def _send_anonymization_emails(snapshot, context, send):

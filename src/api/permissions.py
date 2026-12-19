@@ -24,6 +24,23 @@ def get_collaborator(assessment, user):
         raise PermissionDenied(f"User {user} is not part of assessment {assessment}.")
 
 
+def check_test_status_change(user, assessment, new_status):
+    """
+    Test assessments are deleted automatically, so only admins may change the
+    status to or from Test. Pass `assessment` read under a row lock: the status
+    checked must be the one being changed.
+    """
+    if new_status is None or new_status == assessment.status:
+        return
+    if Assessment.TEST not in (new_status, assessment.status):
+        return
+    if user.is_superuser or assessment.collaborators.admins().filter(user=user).exists():
+        return
+    raise PermissionDenied(
+        "Only assessment admins can change an assessment's status to or from Test."
+    )
+
+
 class DefaultPermission(permissions.BasePermission):
     def has_permission(self, request, view):
         return False
@@ -97,6 +114,10 @@ class AssessmentReadOnlyOrAuthenticatedUserPermission(permissions.BasePermission
                         "Collectors do not have permission to delete assessment resources."
                     )
                 return True
+            else:
+                raise PermissionDenied(
+                    f"Observers can't modify assessment {assessment} or its resources."
+                )
 
         if not user.is_authenticated:
             raise PermissionDenied("Authentication required to modify this resource.")
@@ -135,6 +156,14 @@ class AssessmentReadOnlyOrAuthenticatedUserPermission(permissions.BasePermission
             partial = request.method == "PATCH"
             serializer = view.get_serializer(obj, data=request.data, partial=partial)
             serializer.is_valid(raise_exception=True)
+            # Only the current assessment's permissions are checked, so a record
+            # can't be moved to another assessment (e.g. into a test one, to
+            # have it deleted)
+            lookup = getattr(obj, "assessment_lookup", "")
+            if lookup in serializer.validated_data and serializer.validated_data[
+                lookup
+            ] != getattr(obj, lookup):
+                raise PermissionDenied("A record can't be moved to another assessment.")
         return self.user_assessment_permissions(request, serializer, obj, user)
 
 

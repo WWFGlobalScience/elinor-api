@@ -52,8 +52,9 @@ from ..permissions import (
     ReadOnlyOrAuthenticatedCreate,
     AssessmentReadOnlyOrAuthenticatedUserPermission,
     CollaboratorReadOnlyOrAuthenticatedUserPermission,
+    check_test_status_change,
 )
-from ..utils import truthy, unzip_file
+from ..utils import lock_or_404, truthy, unzip_file
 from ..utils.assessment import (
     assessment_score,
     assessment_xlsx_has_errors,
@@ -61,6 +62,7 @@ from ..utils.assessment import (
     enforce_required_attributes,
     get_assessment_related_queryset,
     log_assessment_change,
+    log_assessment_created,
     notify_assessment_checkout,
 )
 
@@ -174,19 +176,29 @@ class AssessmentViewSet(BaseAPIViewSet):
         user = self.request.user
         assessment = serializer.save()
         enforce_required_attributes(assessment)
+        log_assessment_created(assessment, user)
         Collaborator.objects.create(
             assessment=assessment, user=user, role=Collaborator.ADMIN
         )
 
     def perform_update(self, serializer):
         user = self.request.user
-        original_assessment = self.get_object()
+        pk = self.get_object().pk
         with transaction.atomic():
             # Wait for an account deletion in progress (it locks this row first),
             # so a checkout can't be saved after the deletion released it
             locked = get_user_model().objects.select_for_update().get(pk=user.pk)
             if not locked.is_active:
                 raise PermissionDenied("This account is no longer active.")
+            # Read under the lock, so a stale status can't skip MARK_TEST (which
+            # starts the deletion clock) or the Test permission check, and save
+            # onto a fresh copy so a concurrent edit isn't overwritten. Separate
+            # instances: original and edited must differ for logging.
+            original_assessment = lock_or_404(Assessment, pk)
+            check_test_status_change(
+                user, original_assessment, serializer.validated_data.get("status")
+            )
+            serializer.instance = Assessment.objects.get(pk=pk)
             edited_assessment = serializer.save()
             enforce_required_attributes(edited_assessment)
             log_assessment_change(original_assessment, edited_assessment, user)

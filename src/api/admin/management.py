@@ -2,6 +2,7 @@ from django.contrib import admin
 from modeltranslation.admin import TranslationAdmin
 from .base import BaseAdmin, CountryListFilter, country_flag, linkify
 from ..models.management import *
+from ..utils import lock_or_404
 
 
 class ManagementAreaZoneInline(admin.StackedInline):
@@ -21,6 +22,12 @@ class ManagementAreaAdmin(BaseAdmin, TranslationAdmin):
     list_filter = ("governance_type", CountryListFilter)
     filter_horizontal = ["regions", "stakeholder_groups", "support_sources"]
     inlines = [ManagementAreaZoneInline]
+
+    def save_model(self, request, obj, form, change):
+        if change:
+            # The admin view is already in a transaction
+            lock_or_404(self.model, obj.pk)
+        super().save_model(request, obj, form, change)
 
 
 @admin.register(ManagementAreaZone)

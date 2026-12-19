@@ -23,6 +23,7 @@ from django.core import mail
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.test import RequestFactory, TestCase, override_settings
+from django.utils import timezone
 
 from api.adapter import ElinorAccountAdapter
 from api.models import Assessment, AssessmentFlag, Collaborator
@@ -30,6 +31,7 @@ from api.resources.authuser import FrontendURLPasswordResetForm
 from api.utils.anonymize import anonymize_user
 from api.utils.assessment import notify_assessment_checkout
 from api.utils.email import email_assessment_admins, email_elinor_admins
+from api.utils.test_assessments import delete_test_assessment
 
 PROD_API_DOMAIN = "https://api.elinordata.org"
 PROD_FRONTEND_DOMAIN = "https://elinordata.org"
@@ -282,6 +284,26 @@ class Command(BaseCommand):
         assert len(self.examples) - start == len(relabel), "expected 4 account-deleted emails"
         for i, (label, recipient) in enumerate(relabel):
             self.examples[start + i] = (label, recipient, self.examples[start + i][2])
+
+        # Test assessment deleted automatically (delete_test_assessments)
+        test_assessment = Assessment.objects.create(
+            name="Example Training Reserve",
+            person_responsible=admin,
+            year=2026,
+            status=Assessment.TEST,
+        )
+        self.discard(
+            lambda: Collaborator.objects.create(
+                assessment=test_assessment, user=admin, role=Collaborator.ADMIN
+            )
+        )
+
+        def delete_test():
+            delete_test_assessment(
+                test_assessment.pk, timezone.now(), lambda s: None, lambda s: None
+            )
+
+        self.capture("Test assessment deleted", "Assessment admins", delete_test)
 
         # allauth: signup email confirmation and password reset
         request = RequestFactory().post("/", HTTP_HOST=settings.API_DOMAIN.split("//")[-1])

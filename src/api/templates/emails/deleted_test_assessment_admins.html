@@ -1,0 +1,24 @@
+{% extends "emails/base.html" %}
+{% block title %}Test assessment deleted: {{ assessment.name }}{% endblock %}
+{% block body %}
+  <p>
+    Assessment Admin:
+  </p>
+  <p>
+    The assessment {{ assessment.name }} had the status Test, so it has been permanently deleted,
+    together with its management area and survey answers. Its collaborators no longer have access to it;
+    their Elinor accounts are not affected.
+    Test assessments are deleted automatically {{ retention_days }} days after they are created
+    or marked as Test, whichever is later.
+  </p>
+  <p>
+    Assessment: {{ assessment.name }}<br />
+    Year: {{ assessment.year }}<br />
+    {% if assessment.management_area %}Management area: {{ assessment.management_area }}<br />{% endif %}
+    Created: {{ assessment.created_on|date:"Y-m-d" }}
+  </p>
+  <p>
+    If you have any questions, please contact Elinor admins at
+    <a href="mailto:{{ elinor_contact }}">{{ elinor_contact }}</a>.
+  </p>
+{% endblock %}
