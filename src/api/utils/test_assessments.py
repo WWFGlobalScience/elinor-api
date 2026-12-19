@@ -11,7 +11,7 @@ from django.db import transaction
 from django.db.models import Max, Q
 from django.utils import timezone
 
-from ..models import Assessment, AssessmentChange
+from ..models import Assessment, AssessmentChange, ManagementArea
 from .delete import build_plan, delete_files, delete_planned, files_to_delete
 from .email import assessment_admin_emails, email_test_assessment_deleted
 
@@ -62,6 +62,13 @@ def delete_test_assessment(pk, cutoff, out, err):
         if not eligible_test_assessments(cutoff).filter(pk=pk).exists():
             out(f"Assessment {pk}: no longer eligible, skipped")
             return False
+        # Lock the MA too, so an edit can't replace its files after build_plan
+        # lists them (MA updates lock this row and get a 404 once it's gone)
+        list(
+            ManagementArea.objects.select_for_update()
+            .filter(assessment__pk=pk)
+            .values("pk")
+        )
 
         plan = build_plan([pk])
         notice = deletion_notice(plan["assessments"][0])
