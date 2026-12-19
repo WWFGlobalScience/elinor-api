@@ -59,6 +59,8 @@ class Command(BaseCommand):
         with override_settings(
             EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
             ALLOWED_HOSTS=["*"],
+            # Scenarios are backdated 30 days
+            TEST_ASSESSMENT_RETENTION_DAYS=14,
         ):
             mail.outbox = []
             try:
@@ -156,6 +158,7 @@ class Command(BaseCommand):
         self.anonymized = user("zz_test_anonymized")
         Profile.objects.filter(user=self.anonymized).update(anonymized_on=timezone.now())
         self.contributor = user("zz_test_contributor")
+        self.observer = user("zz_test_observer")
 
         # Management areas: the test MA has a zone, a file of its own and a file
         # it shares with a kept MA; two kept MAs point at it
@@ -222,6 +225,42 @@ class Command(BaseCommand):
                 assessment=not_test, event_type=AssessmentChange.UNSUBMIT
             ).exists(),
         )
+        self.stdout.write("Only admins change status to or from test")
+        for a in (not_test, new):
+            Collaborator.objects.create(
+                assessment=a, user=self.observer, role=Collaborator.OBSERVER
+            )
+        for who in ("contributor", "observer"):
+            for label, a, status in (
+                (f"{who} can't mark test", not_test, Assessment.TEST),
+                (f"{who} can't unmark test", new, Assessment.NOT_FINALIZED),
+            ):
+                r = self.api(getattr(self, who)).patch(
+                    f"/v2/assessments/{a.pk}/", {"status": status}, format="json"
+                )
+                a.refresh_from_db()
+                self.expect(
+                    label, r.status_code == 403 and a.status != status, r.status_code
+                )
+        r = self.api(self.observer).patch(
+            f"/v2/assessments/{new.pk}/", {"name": "zz by observer"}, format="json"
+        )
+        new.refresh_from_db()
+        self.expect(
+            "observer can't edit anything else either",
+            r.status_code == 403 and new.name == "zz new", r.status_code,
+        )
+        r = self.api(self.observer).get(f"/v2/assessments/{new.pk}/")
+        self.expect("observer can still read", r.status_code == 200, r.status_code)
+        r = self.api(self.contributor).patch(
+            f"/v2/assessments/{new.pk}/", {"name": "zz new"}, format="json"
+        )
+        self.expect("contributor can still edit a test assessment", r.status_code == 200, r.status_code)
+        r = self.api(self.contributor).patch(
+            f"/v2/assessments/{new.pk}/", {"status": Assessment.TEST}, format="json"
+        )
+        self.expect("contributor can send the unchanged test status", r.status_code == 200, r.status_code)
+
         self.api_status(self.adm, remarked, Assessment.NOT_FINALIZED)
         self.api_status(self.adm, remarked, Assessment.TEST)
         # The API saves bumped updated_on; put it back so only the events count
@@ -241,6 +280,9 @@ class Command(BaseCommand):
         with override_settings(ENVIRONMENT="dev"):
             out, _ = self.call("--cron")
         self.expect("--cron off prod does nothing", "Skipping" in out and self.exists(legacy))
+        with override_settings(ENVIRONMENT="dev"):
+            out, _ = self.call("--cron", "--dry-run")
+        self.expect("--cron --dry-run off prod does nothing", "Skipping" in out, out)
         with override_settings(ENVIRONMENT="dev"):
             for args in (
                 [],  # off prod without --force
@@ -353,6 +395,28 @@ class Command(BaseCommand):
             failed and not self.exists(new) and len(alerts) == 1
             and "SMTP down" in alerts[0].body,
             [(m.to, m.subject) for m in mail.outbox],
+        )
+
+        # A save of a management area that was deleted meanwhile is refused, not
+        # re-inserted: simulate by deleting it after the view has loaded it
+        ma = ManagementArea.objects.create(name="zz MA saved during delete", recognition_level=[])
+        self.add_collaborators(self.orm_create("zz MA owner", ma=ma))
+        from api.resources.management import ManagementAreaViewSet
+        real = ManagementAreaViewSet.perform_update
+
+        def delete_then_update(view, serializer):
+            Assessment.objects.filter(management_area=ma).delete()
+            ManagementArea.objects.filter(pk=ma.pk).delete()
+            real(view, serializer)
+
+        with mock.patch.object(ManagementAreaViewSet, "perform_update", delete_then_update):
+            r = self.api(self.adm).patch(
+                f"/v2/managementareas/{ma.pk}/", {"name": "zz renamed"}, format="json"
+            )
+        self.expect(
+            "MA saved after its delete: 404, not re-inserted",
+            r.status_code == 404 and not ManagementArea.objects.filter(pk=ma.pk).exists(),
+            r.status_code,
         )
 
         # Manual end-to-end form used on dev

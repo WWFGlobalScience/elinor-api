@@ -315,11 +315,7 @@ def notify_assessment_admins_collaborator_change(**kwargs):
 
 
 def email_test_assessment_deleted(notice):
-    """
-    Tell a deleted test assessment's admins it is gone. `notice` is built by
-    api.utils.test_assessments before the delete, since the assessment and its
-    collaborators no longer exist. Raises EmailSendFailed on failure.
-    """
+    """`notice` is captured before the delete. Raises EmailSendFailed."""
     elinor_email(
         f"Test assessment deleted: {notice['name']}",
         "emails/deleted_test_assessment_admins.html",

@@ -1,8 +1,4 @@
-"""
-Permanent deletion of assessments with their management areas, cascaded rows and
-S3 files. Used by the delete_assessments (manual, bulk) and delete_test_assessments
-(scheduled) management commands.
-"""
+"""Shared by the delete_assessments and delete_test_assessments commands."""
 
 from collections import Counter, defaultdict
 from contextlib import contextmanager
@@ -14,9 +10,8 @@ from django.db.models.signals import post_delete
 from .. import signals
 from ..models import Assessment, Collaborator, Document, ManagementArea
 
-# Receivers that must not run during these deletes: collaborator-removal emails, and
-# file deletes that would happen inside the transaction (files are deleted on commit
-# instead, and only when no kept record uses them).
+# No collaborator-removal emails; files are deleted after commit, and only when no
+# kept record uses them
 SUPPRESSED_RECEIVERS = [
     (signals.notify_collaborator_deleted, Collaborator),
     (signals.delete_ap_files, Assessment),
@@ -92,7 +87,7 @@ def build_plan(ids, include_orphans=False, orphans_created_before=None):
                 if target in orphans:
                     kept_orphan_refs[target].add(pk)
 
-    # Kept MAs pointing at a deleted MA: Django sets these links to null on delete
+    # Django nulls these on delete
     nulled_links = []
     for pk, parent_id, containedby_id in links:
         if pk in delete_mas:

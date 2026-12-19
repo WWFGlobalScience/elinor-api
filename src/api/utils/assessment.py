@@ -101,7 +101,7 @@ def log_assessment_change(original_assessment, updated_assessment, user):
         status_changes = {
             Assessment.FINALIZED: AssessmentChange.SUBMIT,
             Assessment.NOT_FINALIZED: AssessmentChange.UNSUBMIT,
-            # starts the clock for automatic deletion (api.utils.test_assessments)
+            # starts the automatic deletion clock
             Assessment.TEST: AssessmentChange.MARK_TEST,
         }
         if original_assessment.status == Assessment.TEST:

@@ -1,4 +1,5 @@
 import itertools
+from django.db import transaction
 from django.contrib.gis.geos import GEOSGeometry
 from django.core.exceptions import ValidationError
 from django_countries.fields import Country
@@ -33,6 +34,7 @@ from ..models import (
     SupportSource,
 )
 from ..permissions import AssessmentReadOnlyOrAuthenticatedUserPermission
+from ..utils import lock_or_404
 
 
 class ManagementAreaSerializer(CountryFieldMixin, BaseAPISerializer):
@@ -118,6 +120,11 @@ class ManagementAreaViewSet(BaseAPIViewSet):
 
     def get_queryset(self):
         return ManagementArea.objects.all()
+
+    def perform_update(self, serializer):
+        with transaction.atomic():
+            lock_or_404(ManagementArea, serializer.instance.pk)
+            serializer.save()
 
     @action(methods=["GET"], detail=False)
     def countries(self, request):

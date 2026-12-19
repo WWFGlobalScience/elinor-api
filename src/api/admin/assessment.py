@@ -3,6 +3,7 @@ from modeltranslation.admin import TranslationAdmin
 from .base import BaseAdmin
 from ..models.assessment import *
 from ..models.survey import SurveyAnswerLikert
+from ..utils import lock_or_404
 from ..utils.assessment import (
     enforce_required_attributes,
     log_assessment_change,
@@ -57,7 +58,8 @@ class AssessmentAdmin(BaseAdmin, TranslationAdmin):
 
     def save_model(self, request, obj, form, change):
         if change:
-            original_assessment = self.model.objects.get(pk=obj.pk)
+            # The admin view is already in a transaction
+            original_assessment = lock_or_404(self.model, obj.pk)
             editor = request.user
             super().save_model(request, obj, form, change)
             log_assessment_change(original_assessment, obj, editor)

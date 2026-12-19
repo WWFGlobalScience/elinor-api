@@ -63,7 +63,6 @@ class Command(BaseCommand):
                 raise CommandError(f"Invalid --ids: {e}")
         if options["days"] is not None:
             if not only_ids:
-                # Never a shorter retention for everything: dev data is a prod copy
                 raise CommandError("--days requires --ids")
             if options["days"] < 0:
                 raise CommandError("--days must be 0 or more")
@@ -72,19 +71,18 @@ class Command(BaseCommand):
         ):
             raise CommandError("--cron can't be combined with --ids, --days or --force")
 
-        if settings.ENVIRONMENT != "prod" and not options["dry_run"]:
+        if settings.ENVIRONMENT != "prod":
             if options["cron"]:
                 self.stdout.write(f"{now:%Y-%m-%d %H:%M} Skipping: ENV is not prod")
                 return
-            if not options["force"]:
+            if not options["dry_run"] and not options["force"]:
                 raise CommandError(
                     f"ENV is {settings.ENVIRONMENT}, not prod: pass --force to delete "
                     "here, or use --dry-run"
                 )
 
-        # No lock needed against a second run (another container, or a manual run
-        # during the scheduled one): each delete locks the assessment row and
-        # re-checks it, so the second run finds it gone and skips it.
+        # No lock needed against a concurrent run: each delete locks and re-checks
+        # its row
         self.run(now, options["dry_run"], only_ids, options["days"])
 
     def run(self, now, dry_run, only_ids, days):
@@ -117,11 +115,9 @@ class Command(BaseCommand):
             self.stderr.write(message)
             problems.append(message)
 
-        # Admins must be told about each delete, so if the mail server can't be
-        # reached, delete nothing and let the next run try again. Each email
-        # then gets its own SMTP session: one shared session can go stale
-        # between deletes, and an email lost after its delete has committed is
-        # never resent.
+        # An email lost after its delete has committed is never resent, so delete
+        # nothing if the mail server is down. No shared session: it can go stale
+        # between deletes.
         try:
             with get_connection():
                 pass

@@ -1,12 +1,7 @@
 """
-Automatic deletion of test assessments (status TEST). An assessment is deleted
-settings.TEST_ASSESSMENT_RETENTION_DAYS after it was created or last marked as
-test, whichever is later, together with its management area, cascaded rows and
-files. Its admins are emailed once the delete is committed.
-
-When it was marked as test comes from the MARK_TEST AssessmentChange event. Test
-assessments from before that event existed have none; for them updated_on stands
-in, which is never earlier than the real switch, so nothing is deleted early.
+Automatic deletion of test assessments. Test assessments from before the
+MARK_TEST event existed have none; updated_on stands in, which is never earlier
+than the real switch, so nothing is deleted early.
 """
 
 from datetime import timedelta
@@ -57,15 +52,12 @@ def deletion_notice(assessment):
 
 def delete_test_assessment(pk, cutoff, out, err):
     """
-    Delete one test assessment in its own transaction, if it is still eligible,
-    then delete its files and email its admins. Must not be called inside another
-    transaction in real use: the email goes out once this one has committed.
-    Returns whether it was deleted.
+    Returns whether it was deleted. Don't call inside another transaction: the
+    files and email assume the delete has committed.
     """
     with transaction.atomic():
-        # Lock the row, then re-check: it may have been edited (e.g. no longer
-        # test) since it was listed. Two queries: Postgres won't lock rows of
-        # an aggregate query.
+        # Re-check under the lock: it may have changed since it was listed.
+        # Two queries: Postgres won't lock rows of an aggregate query.
         list(Assessment.objects.select_for_update().filter(pk=pk).values("pk"))
         if not eligible_test_assessments(cutoff).filter(pk=pk).exists():
             out(f"Assessment {pk}: no longer eligible, skipped")
@@ -76,7 +68,6 @@ def delete_test_assessment(pk, cutoff, out, err):
         paths = files_to_delete(plan)
         totals = delete_planned(plan)
 
-    # Committed
     out(
         f"Assessment {pk} {notice['name']!r} deleted: "
         + ", ".join(f"{model} {n}" for model, n in sorted(totals.items()))
@@ -89,6 +80,6 @@ def delete_test_assessment(pk, cutoff, out, err):
     try:
         email_test_assessment_deleted(notice)
         out(f"  emailed {', '.join(notice['recipients'])}")
-    except Exception as e:  # the delete stands; report and move on
+    except Exception as e:
         err(f"  failed to email admins of assessment {pk}: {e!r}")
     return True

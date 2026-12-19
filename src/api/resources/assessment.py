@@ -15,7 +15,7 @@ from django_filters import (
 from pathlib import Path
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
@@ -52,8 +52,9 @@ from ..permissions import (
     ReadOnlyOrAuthenticatedCreate,
     AssessmentReadOnlyOrAuthenticatedUserPermission,
     CollaboratorReadOnlyOrAuthenticatedUserPermission,
+    check_test_status_change,
 )
-from ..utils import truthy, unzip_file
+from ..utils import lock_or_404, truthy, unzip_file
 from ..utils.assessment import (
     assessment_score,
     assessment_xlsx_has_errors,
@@ -182,19 +183,19 @@ class AssessmentViewSet(BaseAPIViewSet):
 
     def perform_update(self, serializer):
         user = self.request.user
-        original_assessment = self.get_object()
+        pk = self.get_object().pk
         with transaction.atomic():
             # Wait for an account deletion in progress (it locks this row first),
             # so a checkout can't be saved after the deletion released it
             locked = get_user_model().objects.select_for_update().get(pk=user.pk)
             if not locked.is_active:
                 raise PermissionDenied("This account is no longer active.")
-            # Wait for a delete in progress (e.g. delete_test_assessments locks
-            # the row). If it was deleted, saving would insert it again.
-            if not Assessment.objects.select_for_update().filter(
-                pk=original_assessment.pk
-            ).exists():
-                raise NotFound()
+            # Read under the lock, so a stale status can't skip MARK_TEST (which
+            # starts the deletion clock) or the Test permission check
+            original_assessment = lock_or_404(Assessment, pk)
+            check_test_status_change(
+                user, original_assessment, serializer.validated_data.get("status")
+            )
             edited_assessment = serializer.save()
             enforce_required_attributes(edited_assessment)
             log_assessment_change(original_assessment, edited_assessment, user)
