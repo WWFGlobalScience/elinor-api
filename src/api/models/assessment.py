@@ -322,7 +322,10 @@ class AssessmentChange(BaseModel):
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         related_name="user_assessment_changes",
-        on_delete=models.CASCADE,
+        # Keep the history: MARK_TEST events start the test assessment
+        # deletion clock
+        on_delete=models.SET_NULL,
+        null=True,
     )
     event_on = models.DateTimeField(auto_now_add=True)
     event_type = models.PositiveSmallIntegerField(choices=EVENT_TYPES)

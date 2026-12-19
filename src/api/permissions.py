@@ -156,6 +156,14 @@ class AssessmentReadOnlyOrAuthenticatedUserPermission(permissions.BasePermission
             partial = request.method == "PATCH"
             serializer = view.get_serializer(obj, data=request.data, partial=partial)
             serializer.is_valid(raise_exception=True)
+            # Only the current assessment's permissions are checked, so a record
+            # can't be moved to another assessment (e.g. into a test one, to
+            # have it deleted)
+            lookup = getattr(obj, "assessment_lookup", "")
+            if lookup in serializer.validated_data and serializer.validated_data[
+                lookup
+            ] != getattr(obj, lookup):
+                raise PermissionDenied("A record can't be moved to another assessment.")
         return self.user_assessment_permissions(request, serializer, obj, user)
 
 

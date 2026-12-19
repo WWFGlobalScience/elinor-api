@@ -29,6 +29,8 @@ from api.models import (
     ManagementArea,
     ManagementAreaZone,
     Profile,
+    SurveyAnswerLikert,
+    SurveyQuestionLikert,
 )
 from api.utils import test_assessments as test_assessments_module
 from api.utils.test_assessments import delete_test_assessment, test_assessment_cutoff
@@ -261,11 +263,40 @@ class Command(BaseCommand):
         )
         self.expect("contributor can send the unchanged test status", r.status_code == 200, r.status_code)
 
+        question = SurveyQuestionLikert.objects.first()
+        answer = SurveyAnswerLikert.objects.create(
+            assessment=not_test, question=question, choice=1
+        )
+        r = self.api(self.contributor).patch(
+            f"/v2/surveyanswerlikerts/{answer.pk}/",
+            {"assessment": new.pk},
+            format="json",
+        )
+        answer.refresh_from_db()
+        self.expect(
+            "contributor can't move an answer into a test assessment",
+            r.status_code == 403 and answer.assessment_id == not_test.pk,
+            r.status_code,
+        )
+
         self.api_status(self.adm, remarked, Assessment.NOT_FINALIZED)
         self.api_status(self.adm, remarked, Assessment.TEST)
         # The API saves bumped updated_on; put it back so only the events count
         for a in (switched, reverted, remarked):
             Assessment.objects.filter(pk=a.pk).update(updated_on=self.old)
+
+        # Hard-deleting a user keeps their events, so an older MARK_TEST can't
+        # take over from theirs
+        marker = User.objects.create_user("zz_test_marker", "zz_test_marker@example.org")
+        event = AssessmentChange.objects.create(
+            assessment=new, user=marker, event_type=AssessmentChange.MARK_TEST
+        )
+        marker.delete()
+        self.expect(
+            "hard-deleting a user keeps their events",
+            AssessmentChange.objects.filter(pk=event.pk, user=None).exists(),
+        )
+        event.delete()
 
         self.stdout.write("Dry run and cron gate")
         out, _ = self.call("--dry-run")
