@@ -298,6 +298,8 @@ class AssessmentChange(BaseModel):
 
     SUBMIT = 1
     UNSUBMIT = 2
+    MARK_TEST = 3
+    UNMARK_TEST = 4
     DATA_POLICY_PUBLIC = 5
     DATA_POLICY_PRIVATE = 6
     EDIT = 10
@@ -305,6 +307,8 @@ class AssessmentChange(BaseModel):
     EVENT_TYPES = (
         (SUBMIT, _("submit Assessment")),
         (UNSUBMIT, _("re-open Assessment")),
+        (MARK_TEST, _("mark Assessment as test")),
+        (UNMARK_TEST, _("unmark Assessment as test")),
         (DATA_POLICY_PUBLIC, _("make Assessment public")),
         (DATA_POLICY_PRIVATE, _("make Assessment private")),
         (EDIT, _("edit Assessment")),

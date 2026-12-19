@@ -1,24 +1,22 @@
 import csv
 import re
-from collections import defaultdict
 from datetime import date, timezone
 
-from django.core.files.storage import default_storage
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.db.models import Count, Q
-from django.db.models.signals import post_delete
 from django.test.utils import override_settings
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
-from api import signals
-from api.models import (
-    Assessment,
-    Collaborator,
-    Document,
-    ManagementArea,
+from api.models import Assessment, Collaborator, ManagementArea
+from api.utils import parse_ids
+from api.utils.delete import (
+    build_plan,
+    delete_files,
+    delete_planned,
+    files_to_delete,
 )
 
 TEST_LIKE_RE = r"(test|prueba|dummy|demo|delete|essai|teste|xxx|asdf|sample)"
@@ -27,14 +25,6 @@ ROLE_NAMES = {
     Collaborator.CONTRIBUTOR: "contributor",
     Collaborator.OBSERVER: "observer",
 }
-# Receivers that must not run during a bulk delete: collaborator-removal emails, and
-# file deletes that would happen inside the transaction (files are deleted on commit instead).
-SUPPRESSED_RECEIVERS = [
-    (signals.notify_collaborator_deleted, Collaborator),
-    (signals.delete_ap_files, Assessment),
-    (signals.delete_ma_files, ManagementArea),
-]
-
 KEEP_REFERENCED = "keep: no assessment, but referenced by kept MA"
 DELETE_LISTED = "delete: MA of listed assessment"
 DELETE_ORPHAN = "delete: no assessment, not referenced by kept MA"
@@ -119,7 +109,7 @@ class Command(BaseCommand):
         rows, ids = {}, set()
         if options["ids"]:
             try:
-                ids = {int(i) for i in options["ids"].split(",") if i.strip()}
+                ids = parse_ids(options["ids"])
             except ValueError as e:
                 raise CommandError(f"Invalid --ids: {e}")
         if not options["csv"]:
@@ -166,113 +156,6 @@ class Command(BaseCommand):
                 + "\n".join(errors)
             )
         return changed
-
-    # ---------- plan ----------
-
-    def build_plan(self, ids, include_orphans, orphans_created_before=None):
-        assessments = list(
-            Assessment.objects.filter(pk__in=ids)
-            .select_related(
-                "management_area",
-                "organization",
-                "person_responsible",
-                "created_by",
-                "checkout",
-            )
-            .prefetch_related("collaborators__user")
-            .annotate(
-                n_answers=Count("survey_answer_likerts", distinct=True),
-                n_flags=Count("assessment_flags", distinct=True),
-                n_changes=Count("assessment_changes", distinct=True),
-            )
-            .order_by("pk")
-        )
-
-        listed_mas = {a.management_area_id for a in assessments if a.management_area_id}
-        orphans = set()
-        if include_orphans:
-            qs = ManagementArea.objects.filter(assessment__isnull=True)
-            if orphans_created_before:
-                qs = qs.filter(created_on__date__lt=orphans_created_before)
-            orphans = set(qs.values_list("pk", flat=True))
-
-        links = list(
-            ManagementArea.objects.filter(
-                Q(parent__isnull=False) | Q(containedby__isnull=False)
-            ).values_list("pk", "parent_id", "containedby_id")
-        )
-
-        # Orphans referenced by any kept MA are kept; repeat until stable, since keeping
-        # an orphan may in turn keep the orphans it refers to.
-        delete_mas = listed_mas | orphans
-        kept_orphan_refs = defaultdict(set)
-        changed = True
-        while changed:
-            changed = False
-            for pk, parent_id, containedby_id in links:
-                if pk in delete_mas:
-                    continue
-                for target in (parent_id, containedby_id):
-                    if target in orphans and target in delete_mas:
-                        delete_mas.discard(target)
-                        changed = True
-                    if target in orphans:
-                        kept_orphan_refs[target].add(pk)
-
-        nulled_links = []
-        for pk, parent_id, containedby_id in links:
-            if pk in delete_mas:
-                continue
-            for field, target in (("parent", parent_id), ("containedby", containedby_id)):
-                if target in delete_mas:
-                    nulled_links.append((pk, field, target))
-
-        return {
-            "assessments": assessments,
-            "listed_mas": listed_mas,
-            "orphans": orphans,
-            "delete_mas": delete_mas,
-            "kept_orphan_refs": kept_orphan_refs,
-            "nulled_links": nulled_links,
-            "files": self.collect_files(assessments, delete_mas),
-        }
-
-    def collect_files(self, assessments, delete_mas):
-        files = []
-        for a in assessments:
-            if a.management_plan_file:
-                files.append(("Assessment.management_plan_file", a.pk, a.management_plan_file.name))
-        for ma in ManagementArea.objects.filter(pk__in=delete_mas).only(
-            "pk", "import_file", "map_image"
-        ):
-            for field in ("import_file", "map_image"):
-                f = getattr(ma, field)
-                if f:
-                    files.append((f"ManagementArea.{field}", ma.pk, f.name))
-
-        assessment_ids = [a.pk for a in assessments]
-        result = []
-        for field, pk, path in files:
-            shared = [
-                f"Assessment {x}"
-                for x in Assessment.objects.filter(management_plan_file=path)
-                .exclude(pk__in=assessment_ids)
-                .values_list("pk", flat=True)
-            ]
-            shared += [
-                f"ManagementArea {x}"
-                for x in ManagementArea.objects.filter(
-                    Q(import_file=path) | Q(map_image=path)
-                )
-                .exclude(pk__in=delete_mas)
-                .values_list("pk", flat=True)
-            ]
-            shared += [
-                f"Document {x}"
-                for x in Document.objects.filter(file=path).values_list("pk", flat=True)
-            ]
-            result.append((field, pk, path, ", ".join(shared)))
-        return result
 
     # ---------- report ----------
 
@@ -486,25 +369,13 @@ class Command(BaseCommand):
     # ---------- delete ----------
 
     def delete(self, plan):
-        assessment_ids = [a.pk for a in plan["assessments"]]
-        file_paths = [p for _, _, p, shared in plan["files"] if not shared]
-
-        for receiver, sender in SUPPRESSED_RECEIVERS:
-            if not post_delete.disconnect(receiver, sender=sender):
-                raise CommandError(f"Could not disconnect {receiver.__name__}")
-        try:
-            # Backstop: anything that still tries to email goes to locmem, not SMTP.
-            with override_settings(
-                EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"
-            ), transaction.atomic():
-                _, a_counts = Assessment.objects.filter(pk__in=assessment_ids).delete()
-                _, ma_counts = ManagementArea.objects.filter(
-                    pk__in=plan["delete_mas"]
-                ).delete()
-                transaction.on_commit(lambda: self.delete_files(file_paths))
-        finally:
-            for receiver, sender in SUPPRESSED_RECEIVERS:
-                post_delete.connect(receiver, sender=sender)
+        file_paths = files_to_delete(plan)
+        # Backstop: anything that still tries to email goes to locmem, not SMTP.
+        with override_settings(
+            EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"
+        ), transaction.atomic():
+            totals = delete_planned(plan)
+            transaction.on_commit(lambda: self.delete_files(file_paths))
 
         from django.core import mail
 
@@ -513,26 +384,12 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING(f"{len(outbox)} emails suppressed"))
 
         self.stdout.write(self.style.SUCCESS("Deleted:"))
-        totals = defaultdict(int)
-        for counts in (a_counts, ma_counts):
-            for model, n in counts.items():
-                totals[model] += n
         for model, n in sorted(totals.items()):
             self.stdout.write(f"  {model}: {n}")
         self.stdout.write(f"  Kept MA links emptied: {len(plan['nulled_links'])}")
 
     def delete_files(self, paths):
-        failed = []
-        for path in paths:
-            try:
-                if default_storage.exists(path):
-                    default_storage.delete(path)
-                    self.stdout.write(f"  deleted file {path}")
-                else:
-                    self.stdout.write(f"  file not found (skipped) {path}")
-            except Exception as e:  # keep going; DB change is already committed
-                failed.append(path)
-                self.stderr.write(f"  failed to delete file {path}: {e}")
+        failed = delete_files(paths, self.stdout.write, self.stderr.write)
         if failed:
             self.stderr.write(self.style.ERROR(f"{len(failed)} files not deleted"))
 
@@ -547,7 +404,7 @@ class Command(BaseCommand):
         assessments = Assessment.objects.filter(pk__in=ids)
         changed = self.verify(ids, rows, assessments)
 
-        plan = self.build_plan(
+        plan = build_plan(
             ids, options["orphan_mas"], options["orphans_created_before"]
         )
 

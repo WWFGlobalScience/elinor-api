@@ -101,7 +101,11 @@ def log_assessment_change(original_assessment, updated_assessment, user):
         status_changes = {
             Assessment.FINALIZED: AssessmentChange.SUBMIT,
             Assessment.NOT_FINALIZED: AssessmentChange.UNSUBMIT,
+            # starts the clock for automatic deletion (api.utils.test_assessments)
+            Assessment.TEST: AssessmentChange.MARK_TEST,
         }
+        if original_assessment.status == Assessment.TEST:
+            status_changes[Assessment.NOT_FINALIZED] = AssessmentChange.UNMARK_TEST
         _log_assessment_change(
             original_assessment, updated_assessment, "status", status_changes, user
         )
@@ -125,6 +129,13 @@ def log_assessment_change(original_assessment, updated_assessment, user):
     #         user=user,
     #         event_type=AssessmentChange.EDIT
     #     )
+
+
+def log_assessment_created(assessment, user):
+    if assessment.status == Assessment.TEST:
+        AssessmentChange.objects.create(
+            assessment=assessment, user=user, event_type=AssessmentChange.MARK_TEST
+        )
 
 
 def notify_assessment_checkout(original_assessment, updated_assessment, user):

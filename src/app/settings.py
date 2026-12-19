@@ -170,6 +170,9 @@ APPNAME = "elinor"
 SITE_ID = 1
 GEO_PRECISION = 6  # to nearest 10 cm
 ATTRIBUTE_NORMALIZER = 10
+# Test-status assessments are deleted this many days after they were created or
+# marked as test, whichever is later (delete_test_assessments command)
+TEST_ASSESSMENT_RETENTION_DAYS = 14
 EXCEL_MIME_TYPES = ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]
 ZIP_MIME_TYPES = ["application/zip", "application/x-zip-compressed"]
 STATIC_URL = "/static/"

@@ -3,7 +3,11 @@ from modeltranslation.admin import TranslationAdmin
 from .base import BaseAdmin
 from ..models.assessment import *
 from ..models.survey import SurveyAnswerLikert
-from ..utils.assessment import enforce_required_attributes, log_assessment_change
+from ..utils.assessment import (
+    enforce_required_attributes,
+    log_assessment_change,
+    log_assessment_created,
+)
 
 
 class SurveyAnswerLikertInline(admin.TabularInline):
@@ -59,6 +63,7 @@ class AssessmentAdmin(BaseAdmin, TranslationAdmin):
             log_assessment_change(original_assessment, obj, editor)
         else:
             super().save_model(request, obj, form, change)
+            log_assessment_created(obj, request.user)
 
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)

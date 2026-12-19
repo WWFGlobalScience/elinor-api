@@ -15,7 +15,7 @@ from django_filters import (
 from pathlib import Path
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.response import Response
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
@@ -61,6 +61,7 @@ from ..utils.assessment import (
     enforce_required_attributes,
     get_assessment_related_queryset,
     log_assessment_change,
+    log_assessment_created,
     notify_assessment_checkout,
 )
 
@@ -174,6 +175,7 @@ class AssessmentViewSet(BaseAPIViewSet):
         user = self.request.user
         assessment = serializer.save()
         enforce_required_attributes(assessment)
+        log_assessment_created(assessment, user)
         Collaborator.objects.create(
             assessment=assessment, user=user, role=Collaborator.ADMIN
         )
@@ -187,6 +189,12 @@ class AssessmentViewSet(BaseAPIViewSet):
             locked = get_user_model().objects.select_for_update().get(pk=user.pk)
             if not locked.is_active:
                 raise PermissionDenied("This account is no longer active.")
+            # Wait for a delete in progress (e.g. delete_test_assessments locks
+            # the row). If it was deleted, saving would insert it again.
+            if not Assessment.objects.select_for_update().filter(
+                pk=original_assessment.pk
+            ).exists():
+                raise NotFound()
             edited_assessment = serializer.save()
             enforce_required_attributes(edited_assessment)
             log_assessment_change(original_assessment, edited_assessment, user)

@@ -77,3 +77,8 @@ def unzip_file(file, temppath):
 
 def get_m2m_fields(model):
     return [field.name for field in model._meta.get_fields() if isinstance(field, ManyToManyField)]
+
+
+def parse_ids(value):
+    """Comma-separated integer IDs -> set; raises ValueError."""
+    return {int(i) for i in value.split(",") if i.strip()}
