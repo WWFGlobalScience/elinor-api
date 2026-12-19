@@ -32,7 +32,7 @@ def _process_contact_request(serializer, email_function):
     serializer.is_valid(raise_exception=True)
     assessment_id = serializer.validated_data.get("assessment")
     assessment = None
-    if assessment_id:
+    if assessment_id is not None:
         try:
             assessment = Assessment.objects.get(pk=assessment_id)
         except Assessment.DoesNotExist:

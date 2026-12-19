@@ -1,22 +1,21 @@
 {% extends "emails/base.html" %}
 {% block title %}Assessment flagged{% endblock %}
 {% block body %}
-    <p>
-        Elinor Admin:
-    </p>
-    <p>
-        Assessment {{ assessmentflag.assessment.name }} has been flagged by
-        {{ assessmentflag.reporter.username }} <<a href="mailto:{{ from_email }}"{{ assessmentflag.reporter.email }}></a>> for the following reason:<br />
-        {{ assessmentflag.flag_type }}
-    </p>
-    <p>
-        With the following comments:<br />
-        {{ assessmentflag.explanation }}
-    </p>
-    <p>
-        It is recommended that you hide the assessment by changing it to private and contact the assessment admin to resolve the issue:<br />
-        <a href="{{ admin_link }}">{{ admin_link }}</a>
-    </p>
-    <p>
-    </p>
+  <p>
+    Elinor Admin:
+  </p>
+  <p>
+    Assessment {{ assessmentflag.assessment.name }} has been flagged by
+    {{ assessmentflag.reporter.username }} &lt;<a href="mailto:{{ assessmentflag.reporter.email }}">{{ assessmentflag.reporter.email }}</a>&gt;
+    for the following reason:<br />
+    {% firstof assessmentflag.get_flag_type_display assessmentflag.flag_type_other %}
+  </p>
+  <p>
+    With the following comments:<br />
+    {{ assessmentflag.explanation|linebreaksbr }}
+  </p>
+  <p>
+    It is recommended that you hide the assessment by changing it to private and contact the assessment admin to resolve the issue:
+  </p>
 {% endblock %}
+{% block cta %}{% include "emails/_cta.html" with url=admin_link label="Open in Elinor admin" %}{% endblock %}

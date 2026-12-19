@@ -1,6 +1,8 @@
 import io
 from datetime import datetime
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.http import FileResponse
 from django_countries import countries
 from django_countries.serializers import CountryFieldMixin
@@ -13,6 +15,7 @@ from django_filters import (
 from pathlib import Path
 from rest_framework import serializers, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
@@ -22,6 +25,7 @@ from .base import (
     BaseAPIFilterSet,
     BaseAPIViewSet,
     user_choice_qs,
+    validate_not_anonymized,
     PrimaryKeyExpandedField,
     ReadOnlyChoiceSerializer,
     UserSerializer,
@@ -119,6 +123,10 @@ class AssessmentSerializer(BaseAPISerializer):
     def get_score(self, obj):
         return assessment_score(attribute_scores(obj))
 
+    def validate_person_responsible(self, value):
+        current = self.instance.person_responsible if self.instance else None
+        return validate_not_anonymized(value, current)
+
     def validate_checkout(self, value):
         request_user = self.context["request"].user
 
@@ -173,9 +181,15 @@ class AssessmentViewSet(BaseAPIViewSet):
     def perform_update(self, serializer):
         user = self.request.user
         original_assessment = self.get_object()
-        edited_assessment = serializer.save()
-        enforce_required_attributes(edited_assessment)
-        log_assessment_change(original_assessment, edited_assessment, user)
+        with transaction.atomic():
+            # Wait for an account deletion in progress (it locks this row first),
+            # so a checkout can't be saved after the deletion released it
+            locked = get_user_model().objects.select_for_update().get(pk=user.pk)
+            if not locked.is_active:
+                raise PermissionDenied("This account is no longer active.")
+            edited_assessment = serializer.save()
+            enforce_required_attributes(edited_assessment)
+            log_assessment_change(original_assessment, edited_assessment, user)
         notify_assessment_checkout(original_assessment, edited_assessment, user)
 
     @action(detail=True, methods=["GET", "POST"])
@@ -324,6 +338,10 @@ class CollaboratorSerializer(BaseAPISerializer):
         serializer=ReadOnlyChoiceSerializer,
     )
 
+    def validate_user(self, value):
+        current = self.instance.user if self.instance else None
+        return validate_not_anonymized(value, current)
+
     class Meta:
         model = Collaborator
         exclude = []
@@ -348,12 +366,24 @@ class CollaboratorViewSet(BaseAPIViewSet):
         return get_assessment_related_queryset(self.request.user, Collaborator)
 
     def is_last_admin(self):
+        """
+        True if obj is the assessment's only remaining working admin. Admins whose
+        accounts were deleted (anonymized) or deactivated don't count.
+        """
         obj = self.get_object()
-        assessment = obj.assessment
-        admins = Collaborator.objects.filter(
-            assessment=assessment, role=Collaborator.ADMIN
+        # Lock the admin rows (callers hold a transaction) so two admins
+        # stepping down at once can't both pass this check
+        list(
+            Collaborator.objects.filter(assessment=obj.assessment)
+            .admins()
+            .order_by("pk")
+            .select_for_update()
+            .values_list("pk", flat=True)
         )
-        return admins.count() < 2 and obj.pk == admins[0].pk
+        admins = Collaborator.objects.filter(assessment=obj.assessment).admins().reachable()
+        return (
+            admins.filter(pk=obj.pk).exists() and not admins.exclude(pk=obj.pk).exists()
+        )
 
     def perform_update(self, serializer):
         original_obj = self.get_object()
@@ -370,17 +400,19 @@ class CollaboratorViewSet(BaseAPIViewSet):
             raise serializers.ValidationError(
                 {"user": "Collaborator user may not be changed"}
             )
-        if self.is_last_admin():
-            raise serializers.ValidationError(
-                f"You are the last admin for {original_obj.assessment}. Create another admin before you relinquish."
-            )
-        super().perform_update(serializer)
+        with transaction.atomic():
+            if self.is_last_admin():
+                raise serializers.ValidationError(
+                    f"You are the last admin for {original_obj.assessment}. Create another admin before you relinquish."
+                )
+            super().perform_update(serializer)
 
     def perform_destroy(self, serializer):
         obj = self.get_object()
         assessment = obj.assessment
-        if self.is_last_admin():
-            raise serializers.ValidationError(
-                f"You are the last admin for {assessment}. Create another admin before you relinquish."
-            )
-        super().perform_destroy(serializer)
+        with transaction.atomic():
+            if self.is_last_admin():
+                raise serializers.ValidationError(
+                    f"You are the last admin for {assessment}. Create another admin before you relinquish."
+                )
+            super().perform_destroy(serializer)

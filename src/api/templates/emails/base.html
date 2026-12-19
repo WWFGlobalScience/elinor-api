@@ -1,14 +1,54 @@
 <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
 <html xmlns="http://www.w3.org/1999/xhtml">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width" />
-    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-    <title>{% block title %}Elinor system email{% endblock %}</title>
-  </head>
-  <body width="100%" bgcolor="#EDF3FD" style="margin: 0">
-    {% block body %}{% endblock %}
-    <br /><br />
-    Sent by <a href="{{ frontend_domain }}">Elinor</a> on {{timestamp}} UTC
-  </body>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <title>{% block title %}Elinor system email{% endblock %}</title>
+  <style type="text/css">
+    html, body { margin: 0 auto !important; padding: 0 !important; height: 100% !important; width: 100% !important; }
+    * { -ms-text-size-adjust: 100%; -webkit-text-size-adjust: 100%; }
+    table, td { mso-table-lspace: 0pt !important; mso-table-rspace: 0pt !important; }
+    table { border-spacing: 0 !important; border-collapse: collapse !important; }
+    img { -ms-interpolation-mode: bicubic; }
+    td { font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; }
+    a { color: #077496; text-decoration: underline; }
+    a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !important; font-size: inherit !important; font-family: inherit !important; font-weight: inherit !important; line-height: inherit !important; }
+    a.button { color: #ffffff !important; text-decoration: none !important; }
+    p { margin: 0 0 15px 0; }
+  </style>
+</head>
+<body bgcolor="#EDF4F6" style="margin: 0; padding: 0; background-color: #EDF4F6;">
+  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" bgcolor="#EDF4F6" style="background-color: #EDF4F6;">
+    <tr>
+      <td align="center" style="padding: 20px 10px;">
+        <!--[if mso]><table role="presentation" border="0" cellpadding="0" cellspacing="0" width="552" align="center"><tr><td><![endif]-->
+
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" align="center" style="max-width: 552px; margin: 0 auto;">
+          <tr>
+            <td align="center" style="padding: 25px 20px 15px 20px;">
+              <a href="{{ frontend_domain }}"><img src="{{ logo_url }}" alt="Elinor" width="92" height="92" style="display: block; border: 0;" /></a>
+            </td>
+          </tr>
+        </table>
+
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" align="center" bgcolor="#FFFFFF" style="max-width: 552px; margin: 0 auto; background-color: #FFFFFF; border-top: 4px solid #077496;">
+          <tr>
+            <td style="padding: 48px 40px 10px 40px; color: #333333; font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; mso-line-height-rule: exactly;">
+              {% block greeting %}{% endblock %}
+              {% block body %}{% endblock %}
+            </td>
+          </tr>
+          {% block cta %}{% endblock %}
+          <tr>
+            <td style="padding: 10px 40px 40px 40px; color: #333333; font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; mso-line-height-rule: exactly;">
+              Sent by <a href="{{ frontend_domain }}">Elinor</a> on {{ timestamp }} UTC
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+      </td>
+    </tr>
+  </table>
+</body>
 </html>

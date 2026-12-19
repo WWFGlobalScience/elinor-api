@@ -48,7 +48,7 @@ jobs:
         with:
           args: delete --verbose --min-age 61d --exclude=local/** dbbackups-azure:backup --log-file=/github/runner_temp/delete-stats.log --stats-one-line
       - name: checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: record mirror run
         run: |
           set -o pipefail

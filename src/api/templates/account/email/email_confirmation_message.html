@@ -1,0 +1,10 @@
+{% extends "emails/base.html" %}
+{% block title %}Confirm your email address{% endblock %}
+{% block greeting %}{% include "emails/_greeting.html" with person=user %}{% endblock %}
+{% block body %}
+  <p>
+    You're receiving this email because this email address was used to register an account on Elinor.
+    To confirm this is correct, use the button below.
+  </p>
+{% endblock %}
+{% block cta %}{% include "emails/_cta.html" with url=frontend_domain|add:"/confirm-email/"|add:key label="Confirm email address" %}{% endblock %}

@@ -1,14 +1,26 @@
 {% extends "emails/base.html" %}
 {% block title %}Contact email from site user regarding assessment {{ assessment.name }}{% endblock %}
 {% block body %}
-    <p>
-        An Elinor user has sent this email to you as an administrator of the assessment:<br />
-        {{ assessment.name }}
-    </p>
-    <p>
-        {{ message }}
-    </p>
-    <p>The user who sent the email is:
-        <a href="mailto:{{ from_email }}">{{ name }} <{{ from_email }}></a>
-    </p>
+  {% if no_admin %}
+  <p>
+    <strong>This assessment has no admin, so this email was sent to Elinor admins instead.</strong>
+    Please assign a new admin or reply to the sender.
+  </p>
+  <p>
+    An Elinor user sent this email to the administrators of the assessment:<br />
+    {{ assessment.name }} (id {{ assessment.pk }})
+  </p>
+  {% else %}
+  <p>
+    An Elinor user has sent this email to you as an administrator of the assessment:<br />
+    {{ assessment.name }}
+  </p>
+  {% endif %}
+  <p>
+    {{ message|linebreaksbr }}
+  </p>
+  <p>
+    The user who sent the email is:
+    <a href="mailto:{{ from_email }}">{{ name }} &lt;{{ from_email }}&gt;</a>
+  </p>
 {% endblock %}

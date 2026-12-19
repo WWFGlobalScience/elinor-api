@@ -18,15 +18,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN apt-get install -y --no-install-recommends \
     build-essential \
     libpq-dev \
-    python3-dev \
     less \
     nano \
     supervisor \
     nginx \
-    gunicorn \
     postgresql-client-16 \
-    gdal-bin \
-    python3-gdal
+    gdal-bin
 
 RUN pip install --upgrade pip
 ADD ./requirements.txt requirements.txt

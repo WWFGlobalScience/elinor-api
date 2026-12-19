@@ -20,7 +20,7 @@ from rest_framework.decorators import (
     authentication_classes,
     permission_classes,
 )
-from rest_framework.exceptions import MethodNotAllowed
+from rest_framework.exceptions import MethodNotAllowed, PermissionDenied
 from rest_framework.filters import OrderingFilter, SearchFilter
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny
@@ -36,6 +36,7 @@ from ..models import (
     ManagementArea,
     ManagementAuthority,
     Organization,
+    Profile,
     ProtectedArea,
     Region,
     StakeholderGroup,
@@ -56,6 +57,17 @@ except ImportError:
 
 User = get_user_model()
 user_choice_qs = User.objects.order_by("username")
+
+
+def validate_not_anonymized(user, current=None):
+    """
+    Anonymized (deleted) accounts may not be picked for a new role. Leaving an
+    existing value unchanged is allowed, so assessments they already hold stay
+    editable.
+    """
+    if user is not None and user != current and Profile.user_is_anonymized(user):
+        raise serializers.ValidationError("This user account has been deleted.")
+    return user
 
 
 @api_view(permissions.SAFE_METHODS)
@@ -293,6 +305,9 @@ class UserSerializer(BaseAPISerializer):
         read_only=True,
         source="profile.updated_by",
     )
+    is_anonymized = serializers.BooleanField(
+        read_only=True, source="profile.is_anonymized"
+    )
 
     class Meta:
         model = User
@@ -341,6 +356,14 @@ class SelfSerializer(UserSerializer):
         # 503), the email change is rolled back rather than leaving the user on an
         # unverified address with no confirmation link, i.e. locked out.
         with transaction.atomic():
+            # This request may have authenticated just before the account was
+            # deleted; saving the stale instance would restore the real identity.
+            # The lock waits for an in-progress deletion to commit.
+            # Lock only the user row, then read the profile fresh: a profile
+            # joined into the locking query could still be the pre-deletion one
+            locked = User.objects.select_for_update().get(pk=instance.pk)
+            if Profile.user_is_anonymized(locked):
+                raise PermissionDenied("This account has been deleted.")
             user = super().update(instance, validated_data)
             user = self._create_or_update_profile(user, profile_data)
 
@@ -411,7 +434,12 @@ class UserViewSet(BaseAPIViewSet):
     search_fields = ["username", "first_name", "last_name"]
 
     def get_queryset(self):
-        return User.objects.all()
+        qs = User.objects.select_related("profile")
+        # Deleted accounts stay retrievable by id, so existing collaborator
+        # lists can resolve them, but don't show up in list/search.
+        if self.action == "list":
+            qs = qs.exclude(profile__anonymized_on__isnull=False)
+        return qs
 
 
 @api_view(permissions.SAFE_METHODS)
