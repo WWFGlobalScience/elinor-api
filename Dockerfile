@@ -1,4 +1,4 @@
-FROM python:3.13-slim-bookworm
+FROM python:3.13-slim-trixie
 LABEL maintenance="admin@elinordata.org"
 
 ENV DEBIAN_FRONTEND noninteractive
@@ -6,13 +6,14 @@ ENV LANG C.UTF-8
 ENV LANGUAGE C.UTF-8
 ENV LC_ALL C.UTF-8
 
-# Add PostgreSQL APT repository for postgresql-client-16
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
     gnupg \
     wget \
-    lsb-release \
-    && wget --quiet -O - https://www.postgresql.org/media/keys/ACCC4CF8.asc | apt-key add - \
-    && echo "deb http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+    && wget --quiet -O - https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+       | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg \
+    && . /etc/os-release \
+    && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] http://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update
 
 RUN apt-get install -y --no-install-recommends \
@@ -22,7 +23,7 @@ RUN apt-get install -y --no-install-recommends \
     nano \
     supervisor \
     nginx \
-    postgresql-client-16 \
+    postgresql-client-18 \
     gdal-bin
 
 RUN pip install --upgrade pip

@@ -6,7 +6,7 @@ Elinor API: Django 5.2 + DRF + PostGIS backend for WWF's Elinor marine/terrestri
 
 ## Commands
 
-Everything runs in Docker (`elinor_api` + `elinor_db` PostGIS 16 containers). `src/` is bind-mounted into the container at `/var/projects/webapp`, so host edits apply immediately. Run these from the repo root:
+Everything runs in Docker (`elinor_api` + `elinor_db` PostGIS 18 containers). `src/` is bind-mounted into the container at `/var/projects/webapp`, so host edits apply immediately. Run these from the repo root:
 
 ```bash
 make up / make down          # start / stop containers (down -v via `make downnocache` wipes the DB volume)
