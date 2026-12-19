@@ -81,5 +81,10 @@ def delete_test_assessment(pk, cutoff, out, err):
         email_test_assessment_deleted(notice)
         out(f"  emailed {', '.join(notice['recipients'])}")
     except Exception as e:
-        err(f"  failed to email admins of assessment {pk}: {e!r}")
+        err(
+            f"  failed to email admins of deleted assessment {pk} "
+            f"{notice['name']!r} ({notice['year']}, created "
+            f"{notice['created_on']:%Y-%m-%d}) at "
+            f"{', '.join(notice['recipients'])}: {e!r}"
+        )
     return True

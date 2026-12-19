@@ -123,7 +123,7 @@ class ManagementAreaViewSet(BaseAPIViewSet):
 
     def perform_update(self, serializer):
         with transaction.atomic():
-            lock_or_404(ManagementArea, serializer.instance.pk)
+            serializer.instance = lock_or_404(ManagementArea, serializer.instance.pk)
             serializer.save()
 
     @action(methods=["GET"], detail=False)

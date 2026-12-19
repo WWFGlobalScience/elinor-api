@@ -393,8 +393,28 @@ class Command(BaseCommand):
         self.expect(
             "email failure: still deleted, command fails, ADMINS alerted",
             failed and not self.exists(new) and len(alerts) == 1
-            and "SMTP down" in alerts[0].body,
+            and "SMTP down" in alerts[0].body
+            and "'zz new'" in alerts[0].body and self.adm.email in alerts[0].body,
             [(m.to, m.subject) for m in mail.outbox],
+        )
+
+        # An edit committed while another save waits for the lock isn't undone
+        from api.resources import assessment as assessment_resources
+        real_lock = assessment_resources.lock_or_404
+
+        def edit_then_lock(model, pk):
+            Assessment.objects.filter(pk=pk).update(context="zz concurrent edit")
+            return real_lock(model, pk)
+
+        with mock.patch.object(assessment_resources, "lock_or_404", edit_then_lock):
+            r = self.api(self.adm).patch(
+                f"/v2/assessments/{switched.pk}/", {"name": switched.name}, format="json"
+            )
+        switched.refresh_from_db()
+        self.expect(
+            "overlapping save keeps the other edit",
+            r.status_code == 200 and switched.context == "zz concurrent edit",
+            (r.status_code, switched.context),
         )
 
         # A save of a management area that was deleted meanwhile is refused, not

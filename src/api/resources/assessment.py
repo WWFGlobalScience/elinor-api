@@ -191,11 +191,14 @@ class AssessmentViewSet(BaseAPIViewSet):
             if not locked.is_active:
                 raise PermissionDenied("This account is no longer active.")
             # Read under the lock, so a stale status can't skip MARK_TEST (which
-            # starts the deletion clock) or the Test permission check
+            # starts the deletion clock) or the Test permission check, and save
+            # onto a fresh copy so a concurrent edit isn't overwritten. Separate
+            # instances: original and edited must differ for logging.
             original_assessment = lock_or_404(Assessment, pk)
             check_test_status_change(
                 user, original_assessment, serializer.validated_data.get("status")
             )
+            serializer.instance = Assessment.objects.get(pk=pk)
             edited_assessment = serializer.save()
             enforce_required_attributes(edited_assessment)
             log_assessment_change(original_assessment, edited_assessment, user)
